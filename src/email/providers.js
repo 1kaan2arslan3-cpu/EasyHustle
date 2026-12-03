@@ -23,7 +23,8 @@ export function createResendProvider({ apiKey, baseUrl = 'https://api.resend.com
   return {
     name: 'resend',
     delivers: true,
-    async send({ from, to, subject, html, text, replyTo, idempotencyKey }) {
+    async send({ from, to, subject, html, text, replyTo, idempotencyKey, headers, attachments }) {
+      const files = (attachments || []).map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString('base64') }));
       let res;
       try {
         res = await fetchImpl(`${baseUrl}/emails`, {
@@ -33,7 +34,7 @@ export function createResendProvider({ apiKey, baseUrl = 'https://api.resend.com
             'Content-Type': 'application/json',
             ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
           },
-          body: JSON.stringify({ from, to: [to], subject, html, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+          body: JSON.stringify({ from, to: [to], subject, html, text, ...(replyTo ? { reply_to: replyTo } : {}), ...(headers ? { headers } : {}), ...(files.length ? { attachments: files } : {}) }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {
@@ -82,14 +83,17 @@ export function createBrevoProvider({ apiKey, baseUrl = 'https://api.brevo.com/v
   return {
     name: 'brevo',
     delivers: true,
-    async send({ from, to, subject, html, text, replyTo }) {
+    async send({ from, to, subject, html, text, replyTo, headers, attachments }) {
+      const files = (attachments || []).map((a) => ({ name: a.filename, content: Buffer.from(a.content).toString('base64') }));
       const payload = {
+        ...(files.length ? { attachment: files } : {}),
         sender: parseMailbox(from),
         to: [{ email: to }],
         subject,
         htmlContent: html,
         textContent: text,
         ...(replyTo ? { replyTo: parseMailbox(replyTo) } : {}),
+        ...(headers ? { headers } : {}),
       };
       let res;
       try {

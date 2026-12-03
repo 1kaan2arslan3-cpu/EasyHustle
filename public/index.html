@@ -20,7 +20,9 @@
     <div class="topbar-actions">
       <span id="modeBadge" class="badge">Bağlanıyor…</span>
       <span id="userChip" class="badge user-chip hidden"></span>
-      <button id="settingsBtn" class="btn ghost" type="button">Firma ayarları</button>
+      <button id="trackerBtn" class="btn ghost hidden" type="button">Yanıtlananlar <span class="tab-count" id="trackerCount"></span></button>
+      <button id="excelBtn" class="btn ghost hidden" type="button">Excel</button>
+      <button id="settingsBtn" class="btn ghost" type="button">Firma bilgileri</button>
       <button id="logoutBtn" class="btn ghost hidden" type="button">Çıkış yap</button>
     </div>
   </header>
@@ -30,8 +32,26 @@
     <aside class="inbox">
       <div class="inbox-head">
         <h2>Gelen talepler</h2>
-        <button id="newRequestBtn" class="btn small" type="button">+ Yeni</button>
+        <div class="inbox-head-actions">
+          <button id="mailSettingsBtn" class="btn small ghost hidden" type="button" title="E-posta otomasyonu ayarları" aria-label="E-posta otomasyonu ayarları">⚙</button>
+          <button id="newRequestBtn" class="btn small" type="button">+ Yeni</button>
+        </div>
       </div>
+
+      <!-- Firmanın posta kutusundan gelen e-postalar (giriş yapılmışken) -->
+      <section id="mailInbox" class="mail-inbox hidden" aria-label="E-posta kutusu">
+        <div class="mail-filters" role="tablist" aria-label="E-posta filtresi">
+          <button type="button" role="tab" data-mail-filter="all" aria-selected="true">Tümü</button>
+          <button type="button" role="tab" data-mail-filter="pending" aria-selected="false">Onay bekleyen <span class="tab-count" id="mailPendingCount"></span></button>
+          <button type="button" role="tab" data-mail-filter="sent" aria-selected="false">Gönderilen</button>
+          <button type="button" role="tab" data-mail-filter="failed" aria-selected="false">Hatalı <span class="tab-count warn" id="mailFailedCount"></span></button>
+        </div>
+        <p class="mail-status small-text" id="mailStatusLine"></p>
+        <ul id="mailThreadList" class="inbox-list" aria-live="polite"></ul>
+        <button id="mailSyncBtn" class="link-btn small-text hidden" type="button" data-loading="Kontrol ediliyor…">Şimdi kontrol et</button>
+      </section>
+
+      <h3 class="sub-head hidden" id="samplesHead">Örnek talepler</h3>
       <ul id="inboxList" class="inbox-list"></ul>
 
       <div class="inbox-head saved-head">
@@ -44,6 +64,114 @@
       <div id="verifyBanner" class="alert warn hidden" role="status">
         <span id="verifyBannerText">E-posta adresiniz henüz doğrulanmadı. Teklif e-postası gönderebilmek için gelen kutunuzdaki bağlantıyı açın.</span>
         <button id="resendVerifyBtn" class="link-btn" type="button">Doğrulama e-postasını tekrar gönder</button>
+      </div>
+
+      <!-- Yanıtlananlar: gerçek müşteri talepleri ve AI'ın yaptığı işlemler -->
+      <section class="card tracker-view hidden" id="trackerView" aria-labelledby="trackerTitle">
+        <div class="card-head">
+          <h2 id="trackerTitle">Yanıtlananlar</h2>
+          <button type="button" class="link-btn" id="trackerClose">← Teklif ekranına dön</button>
+        </div>
+        <p class="muted small-text" id="trackerHint">Bağlı posta kutusuna gelen talepler, AI değerlendirmesi ve yapılan işlemler. Tarihler yalnızca e-postada açıkça yazıyorsa hesaplanır.</p>
+        <div class="stage-filters" id="trackerFilters" role="tablist" aria-label="Durum filtresi"></div>
+        <div class="table-wrap">
+          <table class="table tracker-table">
+            <thead>
+              <tr><th>Müşteri</th><th>Talep</th><th>Uygunluk</th><th>Zaman</th><th>Durum</th></tr>
+            </thead>
+            <tbody id="trackerBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Gelen e-posta konuşması ve AI yanıtı -->
+      <div id="mailView" class="mail-view hidden">
+        <section class="card" id="mailThreadCard">
+          <div class="card-head">
+            <h2 id="mailThreadTitle">E-posta</h2>
+            <span id="mailThreadStatus" class="pill"></span>
+          </div>
+          <p class="muted small-text" id="mailThreadMeta"></p>
+          <div class="actions thread-actions">
+            <button type="button" class="link-btn" id="mailBackToTracker">← Yanıtlananlar</button>
+            <button type="button" class="btn small ghost" id="mailCompleteBtn">Tamamlandı olarak işaretle</button>
+          </div>
+          <ol class="mail-messages" id="mailMessages"></ol>
+        </section>
+
+        <section class="card hidden" id="mailRequestCard">
+          <div class="card-head">
+            <h2>Talep ve AI değerlendirmesi</h2>
+            <span id="mailDecision" class="pill"></span>
+          </div>
+          <div class="eval-grid">
+            <div>
+              <h3>Müşteri</h3>
+              <dl class="kv" id="mailCustomer"></dl>
+            </div>
+            <div>
+              <h3>Zaman takibi</h3>
+              <dl class="kv" id="mailTiming"></dl>
+            </div>
+          </div>
+          <h3>İstenen ürünler ve envanter kontrolü</h3>
+          <div class="table-wrap">
+            <table class="table eval-table">
+              <thead><tr><th>İstenen</th><th>Kayıtlı ürün</th><th class="num">Miktar</th><th>Ölçü</th><th>Paketleme</th><th>Stok / kapasite</th><th>Fiyat</th></tr></thead>
+              <tbody id="mailItems"></tbody>
+            </table>
+          </div>
+          <dl class="kv" id="mailTerms"></dl>
+          <div class="grid-2 notes">
+            <div>
+              <h3>Eksik bilgiler</h3>
+              <ul class="list warn-list" id="mailMissing"></ul>
+            </div>
+            <div>
+              <h3>Yetkili değerlendirmesi / engeller</h3>
+              <ul class="list warn-list" id="mailReview"></ul>
+            </div>
+          </div>
+          <h3>Proforma</h3>
+          <ul class="list info-list" id="mailProformas"></ul>
+          <details class="help">
+            <summary>Kararda kullanılan kayıtlı veriler</summary>
+            <pre class="used-data" id="mailUsedData"></pre>
+          </details>
+        </section>
+
+        <section class="card hidden" id="mailDraftCard">
+          <div class="card-head">
+            <h2>AI yanıtı</h2>
+            <span id="mailDraftStatus" class="pill"></span>
+          </div>
+          <p class="summary" id="mailDraftSummary"></p>
+          <dl class="facts" id="mailDraftFacts"></dl>
+          <ul class="list warn-list" id="mailDraftFlags"></ul>
+          <form id="mailDraftForm" novalidate>
+            <label>Alıcı <input name="to" readonly></label>
+            <label>Konu <input name="subject" maxlength="500" required></label>
+            <label>İçerik <textarea name="body" rows="14" required></textarea></label>
+            <p class="small-text" id="mailDraftAttachment"></p>
+            <div class="proforma-freight hidden" id="mailFreightRow">
+              <label>Navlun bedeli (proforma için) <input name="freight" type="number" min="0" step="any" inputmode="decimal"></label>
+              <button type="button" class="btn small" data-draft-action="proforma" data-loading="Oluşturuluyor…">Proforma oluştur ve ekle</button>
+            </div>
+            <p class="alert warn hidden" data-error role="alert"></p>
+            <div class="actions" id="mailDraftActions">
+              <button type="button" class="btn primary" data-draft-action="approve" data-loading="Gönderiliyor…">Onayla ve gönder</button>
+              <button type="button" class="btn" data-draft-action="save" data-loading="Kaydediliyor…">Değişiklikleri kaydet</button>
+              <button type="button" class="btn ghost" data-draft-action="regenerate" data-loading="Hazırlanıyor…">Yeniden oluştur</button>
+              <button type="button" class="btn ghost danger" data-draft-action="reject">Reddet</button>
+              <span class="muted small-text" id="mailDraftNote"></span>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" id="mailHistoryCard">
+          <h3 class="card-subtitle">Gönderim ve işlem geçmişi</h3>
+          <ol class="mail-events" id="mailEvents"></ol>
+        </section>
       </div>
 
       <!-- 1. Talep -->
@@ -154,7 +282,501 @@
     </main>
   </div>
 
-  <!-- Ayarlar -->
+  <!-- Firma bilgileri (hesapla giriş yapılmışken): bölümlere ayrılmış yönetim alanı -->
+  <dialog id="companyDialog" class="company-dialog" aria-labelledby="companyTitle">
+    <div class="company-shell">
+      <header class="company-header">
+        <div class="company-title">
+          <span class="company-avatar" id="companyAvatar" aria-hidden="true">▲</span>
+          <div>
+            <h2 id="companyTitle">Firma bilgileri</h2>
+            <p class="muted small-text" id="companySubtitle">Teklifler ve ileride otomatik e-posta yanıtları bu bilgilerle hazırlanır.</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="companyCloseBtn" aria-label="Kapat">×</button>
+      </header>
+
+      <nav class="company-tabs" role="tablist" aria-label="Firma bilgileri bölümleri" id="companyTabs">
+        <button type="button" role="tab" id="tab-profile" data-tab="profile" aria-controls="panel-profile" aria-selected="true">Temel bilgiler</button>
+        <button type="button" role="tab" id="tab-products" data-tab="products" aria-controls="panel-products" aria-selected="false" tabindex="-1">Ürünler <span class="tab-count" id="productCount"></span></button>
+        <button type="button" role="tab" id="tab-sales" data-tab="sales" aria-controls="panel-sales" aria-selected="false" tabindex="-1">Satış koşulları</button>
+        <button type="button" role="tab" id="tab-logistics" data-tab="logistics" aria-controls="panel-logistics" aria-selected="false" tabindex="-1">Paketleme ve lojistik</button>
+        <button type="button" role="tab" id="tab-bank" data-tab="bank" aria-controls="panel-bank" aria-selected="false" tabindex="-1">Banka</button>
+      </nav>
+
+      <div class="company-body">
+        <p class="alert warn hidden" id="companyLoadError" role="alert"></p>
+        <p class="alert info hidden" id="companyReadOnly">Bu firmada görüntüleme yetkiniz var; bilgileri yalnızca firma yöneticileri değiştirebilir.</p>
+
+        <!-- A. Temel firma bilgileri -->
+        <form class="company-panel" id="panel-profile" data-section="profile" role="tabpanel" aria-labelledby="tab-profile" novalidate>
+          <fieldset class="section-group">
+            <legend>Firma kimliği</legend>
+            <div class="logo-row">
+              <div class="logo-preview" id="logoPreview" aria-live="polite"><span>Logo</span></div>
+              <div class="logo-actions">
+                <label class="btn small file-btn">Logo yükle
+                  <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp" class="visually-hidden">
+                </label>
+                <button type="button" class="link-btn hidden" id="logoRemoveBtn">Logoyu kaldır</button>
+                <small class="muted">PNG, JPEG veya WebP. Büyük görseller otomatik küçültülür.</small>
+                <small class="field-error hidden" id="logoError" role="alert"></small>
+              </div>
+            </div>
+            <div class="grid-2">
+              <label><span class="lbl">Firma adı <span class="req" aria-hidden="true">*</span></span> <input name="name" required maxlength="200" autocomplete="organization"></label>
+              <label>Faaliyet sektörü <select name="sector" id="sectorSelect"></select></label>
+            </div>
+            <label>Firma açıklaması
+              <textarea name="description" rows="4" maxlength="3000" placeholder="Ne üretiyor / satıyorsunuz, hangi pazarlara çalışıyorsunuz, güçlü yanlarınız neler? Teklif ve e-posta yanıtlarında kullanılır."></textarea>
+            </label>
+          </fieldset>
+
+          <fieldset class="section-group">
+            <legend>İletişim</legend>
+            <div class="grid-2">
+              <label>Yetkili / e-posta imzası <input name="contactName" maxlength="200" placeholder="İhracat Satış Ekibi"></label>
+              <label>E-posta <input name="email" type="email" maxlength="254" autocomplete="email" placeholder="export@firmaniz.com"></label>
+              <label>Telefon <input name="phone" type="tel" maxlength="50" autocomplete="tel" placeholder="+90 212 000 00 00"></label>
+              <label>Web sitesi <input name="website" maxlength="300" inputmode="url" placeholder="www.firmaniz.com"></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="section-group">
+            <legend>Adres ve resmi bilgiler</legend>
+            <div class="grid-2">
+              <label>Ülke <input name="country" maxlength="100" autocomplete="country-name" placeholder="Türkiye"></label>
+              <label>Şehir <input name="city" maxlength="100" autocomplete="address-level2" placeholder="İstanbul"></label>
+            </div>
+            <label>Adres <textarea name="address" rows="2" maxlength="500" autocomplete="street-address"></textarea></label>
+            <div class="grid-2">
+              <label><span class="lbl">Vergi numarası <span class="opt">(varsa)</span></span> <input name="taxNumber" maxlength="50"></label>
+            </div>
+          </fieldset>
+          <div class="section-actions">
+            <span class="save-state muted" data-save-state></span>
+            <button type="submit" class="btn primary" data-loading="Kaydediliyor…">Kaydet</button>
+          </div>
+        </form>
+
+        <!-- B. Ürün ve hizmetler -->
+        <section class="company-panel hidden" id="panel-products" data-section="products" role="tabpanel" aria-labelledby="tab-products">
+          <div id="productListView">
+            <div class="panel-toolbar">
+              <input type="search" id="productSearch" placeholder="Ürün ara (ad, kod, kategori)" aria-label="Ürün ara">
+              <button type="button" class="btn primary small" id="addProductBtn" data-manage>+ Ürün ekle</button>
+            </div>
+            <ul class="item-list" id="productList" aria-live="polite"></ul>
+          </div>
+
+          <form id="productForm" class="hidden" novalidate>
+            <div class="editor-head">
+              <h3 id="productFormTitle">Yeni ürün</h3>
+              <button type="button" class="link-btn" data-product-cancel>← Ürün listesine dön</button>
+            </div>
+            <p class="alert warn hidden" data-error role="alert"></p>
+            <fieldset class="section-group">
+              <legend>Ürün bilgileri</legend>
+              <div class="grid-2">
+                <label><span class="lbl">Ürün adı <span class="req" aria-hidden="true">*</span></span> <input name="name" required maxlength="200"></label>
+                <label><span class="lbl">Ürün kodu <span class="opt">(SKU)</span></span> <input name="sku" maxlength="64"></label>
+                <label>Kategori <input name="category" maxlength="100" list="categoryOptions"></label>
+                <label>Üretim / tedarik süresi <input name="leadTime" maxlength="200" placeholder="15–20 iş günü"></label>
+              </div>
+              <label>Ürün açıklaması <textarea name="description" rows="3" maxlength="4000"></textarea></label>
+            </fieldset>
+            <fieldset class="section-group">
+              <legend>Fiyat ve sipariş</legend>
+              <div class="grid-4">
+                <label>Birim fiyat <input name="unitPrice" type="number" min="0" step="any" inputmode="decimal"></label>
+                <label>Para birimi <select name="currency" id="productCurrency"></select></label>
+                <label>Ölçü birimi <input name="unit" maxlength="30" list="unitOptions" placeholder="adet"></label>
+                <label>Min. sipariş miktarı <input name="minOrderQty" type="number" min="0" step="any" inputmode="decimal"></label>
+              </div>
+              <label>Paketleme bilgileri <textarea name="packaging" rows="2" maxlength="1000" placeholder="Ör. 24 adet / koli, koli 60x40x40 cm"></textarea></label>
+            </fieldset>
+            <fieldset class="section-group">
+              <legend>Envanter ve üretim</legend>
+              <p class="muted small-text">AI satış temsilcisi yalnızca buradaki kayıtlı değerlerle karar verir. Boş bırakılan alan "bilinmiyor" sayılır; AI bu konuda müşteriye taahhüt vermez, talebi onayınıza düşürür.</p>
+              <div class="grid-4">
+                <label>Stok miktarı <input name="stockQuantity" type="number" min="0" step="any" inputmode="decimal" placeholder="Hazır stok"></label>
+                <label>Üretim kapasitesi <input name="productionCapacity" type="number" min="0" step="any" inputmode="decimal" placeholder="Süre içinde en fazla"></label>
+                <label>Üretim süresi (gün) <input name="leadTimeDays" type="number" min="0" max="3650" step="1" inputmode="numeric"></label>
+                <label>Ölçüler <input name="dimensions" maxlength="200" placeholder="70 x 140 cm"></label>
+              </div>
+              <p class="muted small-text">Üretim kapasitesi: kayıtlı üretim süresi içinde stoğa ek olarak üretilebilecek en fazla miktar.</p>
+            </fieldset>
+            <fieldset class="section-group">
+              <legend>Ürün özellikleri</legend>
+              <p class="muted small-text" id="sectorFieldsHint"></p>
+              <div class="grid-2" id="sectorFields"></div>
+              <div class="custom-attrs">
+                <div class="custom-attrs-head">
+                  <span class="muted small-text">Ek özellikler (serbest)</span>
+                  <button type="button" class="btn small ghost" id="addAttrBtn">+ Özellik ekle</button>
+                </div>
+                <div id="customAttrs"></div>
+                <small class="field-error hidden" data-error-for="attributes" role="alert"></small>
+              </div>
+            </fieldset>
+            <label class="check"><input type="checkbox" name="isActive" checked> Aktif — teklif ve otomatik yanıtlarda kullanılabilir</label>
+            <div class="section-actions">
+              <button type="button" class="btn ghost" data-product-cancel>Vazgeç</button>
+              <button type="submit" class="btn primary" data-loading="Kaydediliyor…">Ürünü kaydet</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- C. Satış ve ticaret koşulları -->
+        <form class="company-panel hidden" id="panel-sales" data-section="sales" role="tabpanel" aria-labelledby="tab-sales" novalidate>
+          <fieldset class="section-group">
+            <legend>Ödeme</legend>
+            <div class="field-label">Kabul edilen ödeme yöntemleri</div>
+            <div class="chips" data-chips="paymentMethods"></div>
+            <label>Ödeme koşulları <textarea name="paymentTerms" rows="2" maxlength="1000" placeholder="%30 peşin, bakiye yükleme öncesi"></textarea></label>
+          </fieldset>
+          <fieldset class="section-group">
+            <legend>Teslimat</legend>
+            <div class="field-label">Teslimat koşulları (Incoterms®)</div>
+            <div class="chips" data-chips="incoterms"></div>
+            <div class="grid-2">
+              <label>Teslimat bölgeleri <textarea name="deliveryRegions" rows="2" maxlength="1000" placeholder="AB, Orta Doğu, Kafkasya"></textarea></label>
+              <label>Nakliye ve taşıma bilgileri <textarea name="shippingInfo" rows="2" maxlength="2000" placeholder="Yükleme limanı, konteyner tipi, anlaşmalı nakliyeci"></textarea></label>
+              <label>Üretim süresi <input name="productionTime" maxlength="300" placeholder="Sipariş onayından sonra 30 gün"></label>
+              <label>Menşei ülkesi <input name="originCountry" maxlength="100" placeholder="Türkiye"></label>
+            </div>
+          </fieldset>
+          <fieldset class="section-group">
+            <legend>Sipariş, teklif ve iade</legend>
+            <div class="grid-2">
+              <label>Sipariş şartları <textarea name="orderTerms" rows="3" maxlength="2000" placeholder="Minimum sipariş tutarı, numune politikası…"></textarea></label>
+              <label>İade ve iptal politikası <textarea name="returnPolicy" rows="3" maxlength="2000"></textarea></label>
+              <label>Teklif geçerlilik süresi (gün) <input name="validityDays" type="number" min="1" max="365" step="1"></label>
+            </div>
+          </fieldset>
+          <fieldset class="section-group">
+            <legend>Özel ticari talimatlar</legend>
+            <label>Yapay zekâ yanıtlarında uyulacak kurallar
+              <textarea name="aiInstructions" rows="4" maxlength="4000" placeholder="Ör. 1.000 adetin altındaki taleplere fiyat verme, numune talebi ücretlidir; Rusya'ya yalnızca peşin ödemeyle satış yapılır."></textarea>
+            </label>
+            <p class="muted small-text">Bu talimatlar yalnızca sizin firmanızın yanıtlarında kullanılır; otomatik yanıt özelliği sonraki aşamada etkinleşecek.</p>
+          </fieldset>
+          <div class="section-actions">
+            <span class="save-state muted" data-save-state></span>
+            <button type="submit" class="btn primary" data-loading="Kaydediliyor…">Kaydet</button>
+          </div>
+        </form>
+
+        <!-- D. Paketleme ve lojistik -->
+        <form class="company-panel hidden" id="panel-logistics" data-section="logistics" role="tabpanel" aria-labelledby="tab-logistics" novalidate>
+          <p class="muted small-text">Genel paketleme ve sevkiyat bilgileriniz. Tümü isteğe bağlıdır; ürüne özel paketleme ürün kartında belirtilebilir.</p>
+          <fieldset class="section-group">
+            <legend>Paketleme</legend>
+            <div class="grid-2">
+              <label>Paketleme türü <input name="packagingType" maxlength="300" placeholder="Polibag + oluklu koli"></label>
+              <label>Koli başına ürün miktarı <input name="unitsPerCarton" maxlength="100" placeholder="24 adet"></label>
+              <label>Koli ölçüleri <input name="cartonDimensions" maxlength="100" placeholder="60 x 40 x 40 cm"></label>
+              <label>Palet bilgileri <input name="palletInfo" maxlength="500" placeholder="Euro palet, 40 koli / palet"></label>
+            </div>
+          </fieldset>
+          <fieldset class="section-group">
+            <legend>Ağırlık ve kapasite</legend>
+            <div class="grid-2">
+              <label>Brüt ağırlık <input name="grossWeight" maxlength="100" placeholder="12,5 kg / koli"></label>
+              <label>Net ağırlık <input name="netWeight" maxlength="100" placeholder="11,8 kg / koli"></label>
+              <label>Toplam sevkiyat kapasitesi <input name="shipmentCapacity" maxlength="500" placeholder="40' HC konteynerde 1.100 koli; aylık 6 konteyner"></label>
+            </div>
+            <label>Notlar <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+          </fieldset>
+          <div class="section-actions">
+            <span class="save-state muted" data-save-state></span>
+            <button type="submit" class="btn primary" data-loading="Kaydediliyor…">Kaydet</button>
+          </div>
+        </form>
+
+        <!-- E. Banka ve ödeme bilgileri -->
+        <section class="company-panel hidden" id="panel-bank" data-section="bank" role="tabpanel" aria-labelledby="tab-bank">
+          <p class="alert info small-text">🔒 Banka bilgileri şifrelenerek saklanır ve yalnızca firma yöneticileri görüntüleyip değiştirebilir. Otomatik yanıtlara varsayılan olarak eklenmez.</p>
+          <p class="alert warn hidden" id="bankUnavailable" role="alert"></p>
+          <div id="bankListView">
+            <div class="panel-toolbar end">
+              <button type="button" class="btn primary small" id="addBankBtn">+ Banka hesabı ekle</button>
+            </div>
+            <ul class="item-list" id="bankList" aria-live="polite"></ul>
+          </div>
+          <form id="bankForm" class="hidden" novalidate autocomplete="off">
+            <div class="editor-head">
+              <h3 id="bankFormTitle">Yeni banka hesabı</h3>
+              <button type="button" class="link-btn" data-bank-cancel>← Hesaplara dön</button>
+            </div>
+            <p class="alert warn hidden" data-error role="alert"></p>
+            <div class="grid-2">
+              <label><span class="lbl">Banka adı <span class="req" aria-hidden="true">*</span></span> <input name="bankName" required maxlength="120"></label>
+              <label>Şube <input name="branchName" maxlength="120"></label>
+              <label><span class="lbl">Hesap sahibi <span class="req" aria-hidden="true">*</span></span> <input name="accountHolder" required maxlength="200"></label>
+              <label>Hesap numarası <input name="accountNumber" maxlength="40" inputmode="numeric"></label>
+              <label>IBAN <input name="iban" maxlength="42" placeholder="TR00 0000 0000 0000 0000 0000 00" spellcheck="false" autocapitalize="characters"></label>
+              <label>SWIFT / BIC <input name="swiftBic" maxlength="15" placeholder="TCZBTR2AXXX" spellcheck="false" autocapitalize="characters"></label>
+            </div>
+            <div class="field-label">Kabul edilen ödeme para birimleri</div>
+            <div class="chips" data-chips="bankCurrencies"></div>
+            <div class="section-actions">
+              <button type="button" class="btn ghost" data-bank-cancel>Vazgeç</button>
+              <button type="submit" class="btn primary" data-loading="Kaydediliyor…">Hesabı kaydet</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+    <datalist id="unitOptions"></datalist>
+    <datalist id="categoryOptions"></datalist>
+  </dialog>
+
+  <!-- E-posta otomasyonu ayarları: posta kutusu bağlantısı, çalışma modu, test e-postası -->
+  <!-- Excel / tablo sistemi: içe aktarma, raporlar, siparişler, OneDrive -->
+  <dialog id="excelDialog" class="company-dialog excel-dialog" aria-labelledby="excelTitle">
+    <div class="company-shell">
+      <header class="company-header">
+        <div class="company-title">
+          <span class="company-avatar excel-avatar" aria-hidden="true">⊞</span>
+          <div>
+            <h2 id="excelTitle">Excel ve raporlar</h2>
+            <p class="muted small-text">Ürünleri Excel'den yükleyin, raporları indirin, OneDrive ile eşitleyin. Hiçbir değişiklik onayınız olmadan kaydedilmez.</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="excelCloseBtn" aria-label="Kapat">×</button>
+      </header>
+
+      <nav class="company-tabs" role="tablist" aria-label="Excel bölümleri" id="excelTabs">
+        <button type="button" role="tab" id="xtab-import" data-xtab="import" aria-controls="xpanel-import" aria-selected="true">İçe aktar</button>
+        <button type="button" role="tab" id="xtab-reports" data-xtab="reports" aria-controls="xpanel-reports" aria-selected="false" tabindex="-1">Raporlar</button>
+        <button type="button" role="tab" id="xtab-orders" data-xtab="orders" aria-controls="xpanel-orders" aria-selected="false" tabindex="-1">Siparişler</button>
+        <button type="button" role="tab" id="xtab-onedrive" data-xtab="onedrive" aria-controls="xpanel-onedrive" aria-selected="false" tabindex="-1">OneDrive</button>
+      </nav>
+
+      <div class="company-body">
+        <p class="alert info hidden" id="excelReadOnly">Bu firmada görüntüleme yetkiniz var; yükleme, uygulama ve eşitleme yalnızca firma yöneticilerine açık.</p>
+
+        <!-- İçe aktar -->
+        <section class="company-panel" id="xpanel-import" role="tabpanel" aria-labelledby="xtab-import">
+          <fieldset class="section-group manage-only">
+            <legend>Dosya yükle</legend>
+            <div class="upload-row">
+              <label class="btn primary file-btn" id="importPickBtn">Excel / CSV seç
+                <input type="file" id="importFile" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" class="visually-hidden">
+              </label>
+              <a class="link-btn" id="templateLink" href="#" download>Boş ürün şablonunu indir</a>
+            </div>
+            <p class="muted small-text">.xlsx veya .csv · en fazla 10 MB ve 20.000 satır. Dosya önce önizlenir; onaylamadan hiçbir ürün değişmez. Boş hücreler mevcut değeri silmez.</p>
+            <p class="field-error hidden" id="importError" role="alert"></p>
+          </fieldset>
+
+          <div id="importPreview" class="hidden">
+            <div class="import-head">
+              <div>
+                <h3 class="import-file" id="importFileName"></h3>
+                <div class="stat-chips" id="importTotals"></div>
+              </div>
+              <span class="pill" id="importStatus"></span>
+            </div>
+            <p class="alert warn hidden" id="importNotice" role="status"></p>
+
+            <fieldset class="section-group">
+              <legend>Sütun eşleme</legend>
+              <p class="muted small-text">Her sütunun hangi ürün alanına karşılık geldiğini kontrol edin. Ürünler önce SKU, SKU yoksa ürün adıyla eşleştirilir.</p>
+              <div class="table-wrap"><table class="table mapping-table"><thead><tr><th>Dosyadaki sütun</th><th>Örnek</th><th>EasyHustle alanı</th></tr></thead><tbody id="mappingBody"></tbody></table></div>
+              <div class="actions manage-only">
+                <button type="button" class="btn" id="mappingSaveBtn" data-loading="Hesaplanıyor…">Eşlemeyle yeniden önizle</button>
+                <button type="button" class="btn ghost" id="mappingAiBtn" data-loading="AI eşliyor…">✦ AI ile eşle</button>
+                <span class="muted small-text" id="mappingNote"></span>
+              </div>
+            </fieldset>
+
+            <fieldset class="section-group hidden" id="issuesBox">
+              <legend>Düzeltilmesi gereken satırlar</legend>
+              <ul class="issue-list" id="issueList"></ul>
+            </fieldset>
+
+            <fieldset class="section-group">
+              <legend>Önizleme</legend>
+              <div class="table-wrap"><table class="table preview-table"><thead><tr><th>Satır</th><th>İşlem</th><th>Ürün</th><th>SKU</th><th>Değişiklikler</th></tr></thead><tbody id="previewBody"></tbody></table></div>
+              <button type="button" class="link-btn small-text hidden" id="previewMoreBtn">Daha fazla göster</button>
+            </fieldset>
+
+            <div class="section-actions manage-only">
+              <span class="save-state" id="importState"></span>
+              <button type="button" class="btn ghost" id="importDiscardBtn">Vazgeç</button>
+              <button type="button" class="btn primary" id="importApplyBtn" data-loading="Uygulanıyor…">Değişiklikleri uygula</button>
+            </div>
+          </div>
+
+          <fieldset class="section-group">
+            <legend>İçe aktarma geçmişi</legend>
+            <ul class="history-list" id="importHistory"><li class="muted small-text">Henüz içe aktarma yok.</li></ul>
+          </fieldset>
+        </section>
+
+        <!-- Raporlar -->
+        <section class="company-panel hidden" id="xpanel-reports" role="tabpanel" aria-labelledby="xtab-reports">
+          <fieldset class="section-group">
+            <legend>AI rapor asistanı</legend>
+            <form id="assistantForm" class="assistant-form">
+              <label class="visually-hidden" for="assistantInput">Hangi raporu istiyorsunuz?</label>
+              <input id="assistantInput" maxlength="500" placeholder="ör. Stoğu 50'nin altındaki ürünleri göster · Son 3 ayın satışlarını karşılaştır">
+              <button class="btn primary" type="submit" data-loading="Hazırlanıyor…">Rapor oluştur</button>
+            </form>
+            <p class="muted small-text">AI yalnızca hangi raporun istendiğini anlar; bütün tutarlar sistem tarafından kayıtlı verilerinizden hesaplanır.</p>
+            <p class="field-error hidden" id="assistantError" role="alert"></p>
+            <div id="assistantResult" class="assistant-result hidden"></div>
+          </fieldset>
+
+          <fieldset class="section-group">
+            <legend>Hazır raporlar</legend>
+            <div class="report-grid" id="reportList"></div>
+          </fieldset>
+        </section>
+
+        <!-- Siparişler -->
+        <section class="company-panel hidden" id="xpanel-orders" role="tabpanel" aria-labelledby="xtab-orders">
+          <p class="muted small-text">Satış raporları siparişlerden hesaplanır. Tutarları sistem hesaplar: kalem tutarı = miktar × birim fiyat.</p>
+          <div class="panel-toolbar manage-only">
+            <button type="button" class="btn primary" id="orderNewBtn">+ Yeni sipariş</button>
+          </div>
+          <form id="orderForm" class="section-group hidden" novalidate>
+            <div class="grid-4">
+              <label>Tarih <input type="date" name="orderDate" required></label>
+              <label>Müşteri firma <input name="customerCompany" maxlength="200"></label>
+              <label>Müşteri e-posta <input type="email" name="customerEmail" maxlength="254"></label>
+              <label>Para birimi <input name="currency" maxlength="3" value="USD" required></label>
+            </div>
+            <div class="table-wrap"><table class="table order-lines"><thead><tr><th>Ürün / kalem</th><th class="num">Miktar</th><th class="num">Birim fiyat</th><th class="num">Tutar</th><th></th></tr></thead><tbody id="orderLines"></tbody></table></div>
+            <div class="actions">
+              <button type="button" class="link-btn" id="orderAddLine">+ Kalem ekle</button>
+              <span class="muted small-text" id="orderTotal"></span>
+            </div>
+            <p class="field-error hidden" data-error role="alert"></p>
+            <div class="actions end">
+              <button type="button" class="btn ghost" id="orderCancelForm">Vazgeç</button>
+              <button type="submit" class="btn primary" data-loading="Kaydediliyor…">Siparişi kaydet</button>
+            </div>
+          </form>
+          <div class="table-wrap"><table class="table"><thead><tr><th>No</th><th>Tarih</th><th>Müşteri</th><th>Durum</th><th class="num">Toplam</th><th></th></tr></thead><tbody id="orderList"></tbody></table></div>
+        </section>
+
+        <!-- OneDrive -->
+        <section class="company-panel hidden" id="xpanel-onedrive" role="tabpanel" aria-labelledby="xtab-onedrive">
+          <p class="alert ok hidden" id="msSuccess" role="status"></p>
+          <p class="alert warn hidden" id="msError" role="alert"></p>
+          <fieldset class="section-group">
+            <legend>Microsoft hesabı</legend>
+            <div class="connect-card" id="msCard">
+              <div class="connect-info">
+                <span class="connect-logo ms-logo" aria-hidden="true">⊞</span>
+                <div>
+                  <strong id="msTitle">OneDrive bağlı değil</strong>
+                  <p class="muted small-text" id="msStatusText">Excel dosyalarınızı OneDrive'dan içe aktarın ve raporları OneDrive'a kaydedin.</p>
+                </div>
+              </div>
+              <div class="connect-actions manage-only">
+                <button type="button" class="btn primary" id="msConnectBtn" data-loading="Yönlendiriliyor…">Microsoft hesabını bağla</button>
+                <button type="button" class="btn ghost danger hidden" id="msDisconnectBtn">Bağlantıyı kaldır</button>
+              </div>
+            </div>
+          </fieldset>
+
+          <div id="msConnected" class="hidden">
+            <fieldset class="section-group">
+              <legend>Bağlı dosyalar</legend>
+              <ul class="history-list" id="msWorkbooks"></ul>
+            </fieldset>
+
+            <fieldset class="section-group manage-only">
+              <legend>OneDrive'dan içe aktar</legend>
+              <form id="msSearchForm" class="assistant-form">
+                <input id="msSearchInput" maxlength="100" placeholder="Dosya adı ara (ör. stok)">
+                <button class="btn" type="submit" data-loading="Aranıyor…">Ara</button>
+              </form>
+              <ul class="history-list" id="msFiles"></ul>
+            </fieldset>
+
+            <fieldset class="section-group manage-only">
+              <legend>Raporu OneDrive'a kaydet</legend>
+              <form id="msExportForm" class="grid-4 align-end">
+                <label>Rapor <select name="reportType" id="msReportSelect"></select></label>
+                <label>Dosya adı <input name="fileName" maxlength="120" placeholder="EasyHustle Envanter"></label>
+                <div class="actions"><button class="btn primary" type="submit" data-loading="Kaydediliyor…">OneDrive'a kaydet</button></div>
+              </form>
+              <p class="muted small-text">Rapor OneDrive'ınızdaki "EasyHustle" klasörüne yeni dosya olarak kaydedilir. Sonradan dosyayı siz değiştirirseniz EasyHustle üzerine yazmaz, size sorar.</p>
+            </fieldset>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="mailDialog" class="mail-dialog" aria-labelledby="mailDialogTitle">
+    <div class="company-shell">
+      <header class="company-header">
+        <div class="company-title">
+          <span class="company-avatar" aria-hidden="true">✉</span>
+          <div>
+            <h2 id="mailDialogTitle">E-posta otomasyonu</h2>
+            <p class="muted small-text" id="mailEngineLine"></p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="mailDialogClose" aria-label="Kapat">×</button>
+      </header>
+      <div class="company-body">
+        <p class="alert ok hidden" id="mailDialogSuccess" role="status"></p>
+        <p class="alert warn hidden" id="mailDialogError" role="alert"></p>
+        <p class="alert warn hidden" id="mailAiWarning" role="status">AI satış temsilcisi henüz etkin değil. Gelen e-postalar alınır ve "Yeni talep" olarak bekler; temsilci etkinleştirildiğinde işlenir.</p>
+
+        <fieldset class="section-group">
+          <legend>E-posta hesabı</legend>
+          <div class="connect-card" id="gmailCard">
+            <div class="connect-info">
+              <span class="connect-logo" aria-hidden="true">G</span>
+              <div>
+                <strong id="mailboxTitle">Gmail hesabınızı bağlayın</strong>
+                <p class="small-text" id="mailboxStatus"></p>
+                <p class="muted small-text" id="mailboxHelp">Google'ın kendi giriş ekranında hesabınızı seçip izin vermeniz yeterli. Parolanız EasyHustle'a verilmez; yalnızca e-postalarınızı okuma ve sizin adınıza yanıt gönderme izni istenir. İzni istediğiniz an buradan veya Google hesabınızdan kaldırabilirsiniz.</p>
+              </div>
+            </div>
+            <div class="connect-actions">
+              <button type="button" class="btn primary" id="gmailConnectBtn" data-loading="Google'a yönlendiriliyor…">Gmail Hesabını Bağla</button>
+              <button type="button" class="btn ghost danger hidden" id="mailboxRemoveBtn">Bağlantıyı kaldır</button>
+              <small class="muted" id="gmailConfigNote"></small>
+            </div>
+          </div>
+        </fieldset>
+
+        <form id="automationForm" novalidate>
+          <fieldset class="section-group">
+            <legend>Gönderim kontrolü</legend>
+            <label class="radio-card"><input type="radio" name="mode" value="manual">
+              <span><strong>Manuel onay</strong> (önerilen) — AI yanıtı hazırlar, siz onaylayınca gönderilir.</span></label>
+            <label class="radio-card"><input type="radio" name="mode" value="auto">
+              <span><strong>Otomatik gönderim</strong> — tüm kontrollerden geçen yanıtlar doğrudan gönderilir.
+              Kayıtsız fiyat, indirim, sözleşme, şikâyet, hukuki ve hassas konular, eşleşmeyen ürünler ve şüpheli e-postalar <em>her zaman</em> onayınıza düşer.</span></label>
+            <div class="grid-2">
+              <label>Otomatik gönderim için en düşük AI güveni
+                <select name="autoSendMinConfidence">
+                  <option value="0.7">%70</option>
+                  <option value="0.8">%80 (varsayılan)</option>
+                  <option value="0.9">%90</option>
+                </select>
+              </label>
+            </div>
+            <label class="check"><input type="checkbox" name="processingEnabled" checked> Gelen e-postalar için AI yanıt taslağı hazırla</label>
+          </fieldset>
+          <div class="actions"><button type="submit" class="btn primary" data-loading="Kaydediliyor…">Ayarları kaydet</button></div>
+        </form>
+
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Firma ayarları (sunucusuz statik demo: tarayıcıda saklanır) -->
   <dialog id="settingsDialog">
     <form method="dialog" class="dialog-body" id="settingsForm">
       <h2>Firma ayarları</h2>

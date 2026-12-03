@@ -17,6 +17,24 @@ import { cors, trustedOriginsOnly } from './cors.js';
 import { errorBody, errorHandler, notFound } from './http.js';
 import { aiRouter } from './routes/ai.js';
 import { authRouter } from './routes/auth.js';
+import { companyRouter } from './routes/company.js';
+import { spreadsheetRouter } from './routes/spreadsheet.js';
+import { createImporter } from './spreadsheet/importer.js';
+import { reportsRouter } from './routes/reports.js';
+import { createOrderService } from './orders/service.js';
+import { createDataCipher } from './data-crypto.js';
+import { selectSalesAgent } from './ai/select.js';
+import { isAiConfigured, parseStructured } from './ai.js';
+import { createSpreadsheetAI } from './ai/spreadsheet.js';
+import { microsoftRouter } from './routes/microsoft.js';
+import { createMicrosoftClient } from './integrations/microsoft/graph.js';
+import { createMicrosoftService } from './integrations/microsoft/service.js';
+import { createGmailClient } from './mail/gmail.js';
+import { createMailService } from './mail/service.js';
+import { createMailTransport, testSmtp } from './mail/transport.js';
+import { createMailWorker } from './mail/worker.js';
+import { testImap } from './mail/imap.js';
+import { mailRouter } from './routes/mail.js';
 import { dataRouter } from './routes/data.js';
 import { healthRouter } from './routes/health.js';
 import { createVerificationService } from './verification.js';
@@ -29,11 +47,11 @@ const catalog = JSON.parse(readFileSync(path.join(publicDir, 'data', 'catalog.js
  * @param {import('./db.js').Db} deps.db
  * @param {ReturnType<typeof import('./email/service.js').createEmailService>} deps.email
  * @param {ReturnType<import('./config.js').loadConfig>} deps.config
- * @param {{ auth?: number, send?: number, resend?: number, resendCooldownSeconds?: number, loginPerAccount?: number, ai?: number }} [deps.limits]
+ * @param {{ auth?: number, send?: number, resend?: number, resendCooldownSeconds?: number, loginPerAccount?: number, ai?: number, imports?: number, exports?: number }} [deps.limits]
  *        auth/send: IP başına 15 dakikada; resend: kullanıcı başına saatte; resendCooldownSeconds: iki gönderim arası bekleme;
  *        loginPerAccount: hesap başına 15 dakikada başarısız giriş; ai: kullanıcı başına 15 dakikada analiz/taslak
  */
-export function createApp({ db, email, config, limits = {} }) {
+export function createApp({ db, email, config, limits = {}, mailDeps = {}, spreadsheetDeps = {} }) {
   const app = express();
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', 1); // ters vekil (nginx, Render, Railway vb.) arkasında gerçek IP için
@@ -107,6 +125,53 @@ export function createApp({ db, email, config, limits = {} }) {
   api.use(loadUser(db, cookie.name));
   api.use(aiRouter({ catalog, email, verification, aiLimiter }));
   api.use('/auth', authRouter({ db, email, verification, limiter: limiter(limits.auth ?? 20), resendLimiter, loginAccountLimiter, cookie }));
+  const cipher = config.dataEncryptionKey ? createDataCipher(config.dataEncryptionKey) : null;
+
+  // ---- AI satış temsilcisi / e-posta otomasyonu (testler bağımlılıkları mailDeps ile değiştirebilir) ----
+  // AI: AI_PROVIDER=workbench → GEÇİCİ Claude Workbench (yalnızca yerel); OPENAI_API_KEY → OpenAI,
+  // ANTHROPIC_API_KEY → Claude; hiçbiri yoksa e-postalar işlenmeden bekler (uydurma yanıt üretilmez). Seçim: src/ai/select.js
+  const allowSimulation = Boolean(mailDeps.allowSimulation); // yalnızca otomatik testler
+  const agent = mailDeps.agent !== undefined ? mailDeps.agent : selectSalesAgent({ config, db, cipher });
+  const gmail =
+    mailDeps.gmail ??
+    createGmailClient({ clientId: config.google.clientId, clientSecret: config.google.clientSecret, redirectUri: config.google.redirectUri });
+  const transport = mailDeps.transport ?? createMailTransport({ cipher, gmail, platformProvider: email.provider?.delivers ? email.provider : null });
+  const mail = createMailService({ db, agent, transport, cipher, log: mailDeps.log, now: mailDeps.now });
+  const worker = mailDeps.worker ?? createMailWorker({ db, cipher, gmail, mail, intervalMs: config.mailPollSeconds * 1000, sync: mailDeps.sync });
+  app.locals.mail = { service: mail, worker, gmail };
+  api.use(
+    mailRouter({
+      db,
+      cipher,
+      mail,
+      worker,
+      gmail,
+      testers: mailDeps.testers ?? { imap: testImap, smtp: testSmtp },
+      allowSimulation,
+      isProduction: config.isProduction,
+      platformAvailable: Boolean(email.provider?.delivers),
+      aiConfigured: Boolean(agent),
+      now: mailDeps.now,
+    }),
+  );
+
+  api.use(companyRouter({ db, cipher }));
+  // Excel / CSV içe aktarma (veritabanı tek doğru kaynak; AI'ya bağlı değil)
+  // AI tablo asistanı (isteğe bağlı; yoksa Excel özellikleri AI olmadan çalışır). Sağlayıcı: src/ai.js (OpenAI / Claude)
+  const sheetAi =
+    spreadsheetDeps.ai !== undefined
+      ? spreadsheetDeps.ai
+      : isAiConfigured()
+        ? createSpreadsheetAI({ structured: ({ task, system, user, schema }) => parseStructured({ system, user, schema, name: task }) })
+        : null;
+  const importer = createImporter({ db });
+  api.use(spreadsheetRouter({ db, importer, uploadLimit: limits.imports ?? 30, ai: sheetAi, aiLimiter }));
+  // Microsoft OneDrive / Excel (isteğe bağlı; yapılandırılmamışsa uçlar 503 döner)
+  const ms = spreadsheetDeps.ms ?? createMicrosoftClient({ ...config.microsoft });
+  const msService = cipher ? createMicrosoftService({ db, cipher, ms, importer, now: mailDeps.now }) : null;
+  api.use(microsoftRouter({ db, cipher, ms, service: msService }));
+  // Dışa aktarma, şablonlar, siparişler (tüm hesaplar backend'de)
+  api.use(reportsRouter({ db, orders: createOrderService({ db }), exportLimit: limits.exports ?? 120, now: mailDeps.now, ai: sheetAi, aiLimiter }));
   api.use(dataRouter({ db, email, sendLimiter: limiter(limits.send ?? 30) }));
   api.use(notFound);
 

@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { requireAuth } from '../auth.js';
+import { canManage, ensureCompanyForUser, settingsFromCompany } from '../company/service.js';
 import { EmailSendError } from '../email/service.js';
 import { HttpError, validate } from '../http.js';
 
@@ -42,18 +43,6 @@ const SendSchema = z.object({
 });
 
 // ---- Dönüştürücüler -------------------------------------------------------------
-
-function settingsOut(row) {
-  if (!row) return null;
-  return {
-    companyName: row.companyName,
-    contactName: row.contactName,
-    email: row.email || '',
-    phone: row.phone || '',
-    validityDays: row.validityDays,
-    defaultPaymentTerms: row.defaultPaymentTerms || '',
-  };
-}
 
 /** Arayüzün beklediği teklif biçimi (localStorage kayıtlarıyla aynı alanlar). */
 function quoteOut(row) {
@@ -97,15 +86,30 @@ export function dataRouter({ db, email, sendLimiter }) {
   const findQuote = (userId, id) => db.quote.findFirst({ where: { id, userId } });
   const newQuoteId = () => `teklif-${randomUUID()}`;
 
-  // ---- Firma ayarları ----
+  // ---- Firma ayarları (geriye dönük uyumluluk: e-posta imzası / teklif koşulları özeti) ----
+  // Veriler artık firmada (companies) tutulur; ayrıntılı yönetim /api/companies/:companyId uçlarındadır.
   r.get('/settings', async (req, res) => {
-    res.json({ settings: settingsOut(await db.companySettings.findUnique({ where: { userId: req.user.id } })) });
+    const { company } = await ensureCompanyForUser(db, req.user.id);
+    res.json({ settings: settingsFromCompany(company) });
   });
 
   r.put('/settings', async (req, res) => {
     const s = validate(SettingsSchema, req.body);
-    await db.companySettings.upsert({ where: { userId: req.user.id }, create: { userId: req.user.id, ...s }, update: s });
-    res.json({ settings: s });
+    const { company, role } = await ensureCompanyForUser(db, req.user.id);
+    if (!canManage(role)) throw new HttpError(403, 'Bu işlem için firma yöneticisi yetkisi gerekir.', 'COMPANY_FORBIDDEN');
+    const salesTerms = { ...(company.salesTerms && typeof company.salesTerms === 'object' ? company.salesTerms : {}), paymentTerms: s.defaultPaymentTerms };
+    const updated = await db.company.update({
+      where: { id: company.id },
+      data: {
+        name: s.companyName,
+        contactName: s.contactName || null,
+        email: s.email || null,
+        phone: s.phone || null,
+        validityDays: s.validityDays,
+        salesTerms,
+      },
+    });
+    res.json({ settings: settingsFromCompany(updated) });
   });
 
   // ---- Teklifler ----
@@ -163,8 +167,8 @@ export function dataRouter({ db, email, sendLimiter }) {
     const quote = data.quoteId ? await findQuote(req.user.id, data.quoteId) : null;
     if (data.quoteId && !quote) throw new HttpError(404, 'Teklif bulunamadı.');
 
-    const settings = await db.companySettings.findUnique({ where: { userId: req.user.id }, select: { email: true } });
-    const replyTo = settings?.email || req.user.email;
+    const { company } = await ensureCompanyForUser(db, req.user.id);
+    const replyTo = company.email || req.user.email;
     const log = { userId: req.user.id, quoteId: quote?.id ?? null, toAddress: data.to, subject: data.subject };
     let result;
     try {

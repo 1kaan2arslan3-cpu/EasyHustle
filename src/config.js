@@ -2,6 +2,7 @@
 // .env dosyası server.js'te Node'un yerleşik process.loadEnvFile() ile yüklenir (dotenv gerekmez).
 import { z } from 'zod';
 import { resolveDatabaseUrl } from './database-url.js';
+import { parseEncryptionKey } from './data-crypto.js';
 
 const bool = z
   .string()
@@ -35,7 +36,7 @@ const EnvSchema = z.object({
     .optional()
     .refine((v) => !v || /^re_[A-Za-z0-9_]{8,}$/.test(v), 'Resend API anahtarı "re_" ile başlamalı (resend.com → API Keys).'),
   RESEND_API_URL: z.string().trim().url().default('https://api.resend.com'),
-  // ---- E-posta (Brevo) — tanımlıysa Resend yerine kullanılır ----
+  // ---- E-posta (Brevo) — yalnızca RESEND_API_KEY tanımlı değilse kullanılır (Resend ana servistir) ----
   BREVO_API_KEY: z
     .string()
     .trim()
@@ -45,6 +46,33 @@ const EnvSchema = z.object({
   MAIL_FROM: z.string().trim().optional(),
   MAIL_REPLY_TO: z.string().trim().optional(),
   EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+
+  // ---- AI e-posta otomasyonu ----
+  MAIL_POLL_SECONDS: z.coerce.number().int().min(15, 'MAIL_POLL_SECONDS en az 15 olmalı.').max(3600).default(60),
+  MAIL_WORKER: z.enum(['on', 'off']).default('on'),
+  // Gmail API (OAuth 2.0 istemcisi — Google Cloud Console → APIs & Services → Credentials → OAuth client ID, "Web application")
+  GOOGLE_CLIENT_ID: z.string().trim().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
+  GOOGLE_REDIRECT_URI: z.string().trim().url('GOOGLE_REDIRECT_URI tam adres olmalı.').optional(),
+  // Microsoft OneDrive / Excel (Microsoft Entra → App registrations → "Web" platformu)
+  MICROSOFT_CLIENT_ID: z.string().trim().optional(),
+  MICROSOFT_CLIENT_SECRET: z.string().trim().optional(),
+  MICROSOFT_REDIRECT_URI: z.string().trim().url('MICROSOFT_REDIRECT_URI tam adres olmalı.').optional(),
+  MICROSOFT_TENANT: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9.-]{1,100}$/, 'MICROSOFT_TENANT geçersiz.')
+    .default('common'),
+
+  // ---- Hassas firma verileri (banka hesapları) için şifreleme anahtarı ----
+  DATA_ENCRYPTION_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .refine(
+      (v) => !v || parseEncryptionKey(v),
+      'DATA_ENCRYPTION_KEY 32 baytlık bir anahtar olmalı (base64 veya 64 karakter hex). Üretmek için: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'base64\'))"',
+    ),
 });
 
 // "Ad <adres@alan.com>" veya "adres@alan.com"
@@ -88,11 +116,15 @@ export function loadConfig(env, rootDir) {
       throw new Error(`${name} geçersiz: "${value}". Biçim: "Ad <adres@alanadi.com>" veya "adres@alanadi.com".`);
     }
   }
-  if (e.BREVO_API_KEY && !e.MAIL_FROM) {
+  if (e.BREVO_API_KEY && !e.RESEND_API_KEY && !e.MAIL_FROM) {
     throw new Error('BREVO_API_KEY ile MAIL_FROM tanımlanmalıdır (Brevo\'da doğrulanmış gönderen adresi, ör. "EasyHustle <adin@gmail.com>").');
   }
   if (isProduction && e.RESEND_API_KEY && !e.MAIL_FROM) {
     throw new Error('Canlı ortamda MAIL_FROM tanımlanmalıdır (Resend\'de doğrulanmış alan adınızdan bir adres).');
+  }
+  // Resend'in deneme göndericisi yalnızca hesap sahibine gönderir (diğer alıcılara 403): canlıda hiçbir kullanıcıya ulaşmaz
+  if (isProduction && e.RESEND_API_KEY && /@resend\.dev>?$/i.test(mailFrom)) {
+    throw new Error('Canlı ortamda MAIL_FROM Resend deneme adresi (…@resend.dev) olamaz; yalnızca Resend hesap sahibine gönderir. Resend\'de doğruladığınız alan adından bir adres yazın, ör. "EasyHustle <no-reply@alanadiniz.com>".');
   }
 
   return {
@@ -105,6 +137,21 @@ export function loadConfig(env, rootDir) {
     trustProxy: e.TRUST_PROXY,
     cookieSameSite: e.COOKIE_SAMESITE,
     appName: e.APP_NAME,
+    // Tanımlı değilse banka bilgisi özellikleri kapalıdır (503); diğer firma verileri etkilenmez.
+    dataEncryptionKey: parseEncryptionKey(e.DATA_ENCRYPTION_KEY),
+    mailPollSeconds: e.MAIL_POLL_SECONDS,
+    google: {
+      clientId: e.GOOGLE_CLIENT_ID || null,
+      clientSecret: e.GOOGLE_CLIENT_SECRET || null,
+      redirectUri: e.GOOGLE_REDIRECT_URI || `${appUrl}/api/oauth/google/callback`,
+    },
+    microsoft: {
+      clientId: e.MICROSOFT_CLIENT_ID || null,
+      clientSecret: e.MICROSOFT_CLIENT_SECRET || null,
+      redirectUri: e.MICROSOFT_REDIRECT_URI || `${appUrl}/api/oauth/microsoft/callback`,
+      tenant: e.MICROSOFT_TENANT,
+    },
+    mailWorker: e.MAIL_WORKER === 'on' && e.NODE_ENV !== 'test',
     email: {
       // Anahtar yalnızca e-posta sağlayıcısına iletilir; hiçbir yanıtta veya günlükte yer almaz.
       brevoApiKey: e.BREVO_API_KEY || null,

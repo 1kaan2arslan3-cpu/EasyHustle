@@ -1,5 +1,8 @@
 import { analyzeRequestDemo, draftEmailTemplate } from './demo-analyzer.js';
 import { calculateQuote, createQuoteLines, formatMoney, formatNumber, normalizeIncoterm } from './quote.js';
+import { createCompanyPanel, settingsFromCompany } from './company.js';
+import { createMailPanel } from './mail.js';
+import { createExcelPanel } from './excel.js';
 
 // ---- Durum -----------------------------------------------------------------
 
@@ -117,7 +120,9 @@ function toast(msg, ms = 2600) {
   el.className = 'toast';
   el.setAttribute('role', 'status');
   el.textContent = msg;
-  document.body.appendChild(el);
+  // Açık bir modal pencere varsa bildirimi onun içine koy (modal üst katmanda olduğu için body'dekiler arkada kalır)
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  host.appendChild(el);
   setTimeout(() => el.remove(), ms);
 }
 
@@ -185,7 +190,7 @@ async function init() {
   renderInbox();
   renderSaved();
   bindEvents();
-  if (samples[0]) selectSample(samples[0].id);
+  if (samples[0] && !state.auth) selectSample(samples[0].id);
 
   if (state.auth) {
     renderUser();
@@ -202,13 +207,18 @@ function renderModeBadge() {
     state.mode === 'ai' ? `AI aktif · ${state.model}` : state.mode === 'demo' ? 'Demo modu (kural tabanlı)' : 'Statik demo (kural tabanlı)';
   b.title =
     state.mode === 'ai'
-      ? 'Analiz ve e-posta taslakları Claude ile üretiliyor.'
+      ? 'Analiz ve e-posta taslakları AI ile üretiliyor.'
       : 'AI anahtarı tanımlı değil; analiz kural tabanlı motorla yapılıyor. Kurulum için README dosyasına bakın.';
 }
 
 // ---- Gelen kutusu ----------------------------------------------------------
 
 function renderInbox() {
+  // Hesap modunda gelen kutusu yalnızca gerçek e-postalardır; örnek (demo) talepler yalnızca sunucusuz statik demoda görünür
+  if (state.auth) {
+    $('inboxList').innerHTML = '';
+    return;
+  }
   $('inboxList').innerHTML = state.samples
     .map(
       (s) => `<li><button class="inbox-item ${s.id === state.activeId ? 'active' : ''}" data-sample="${esc(s.id)}" type="button">
@@ -244,6 +254,7 @@ function resetDownstream() {
 function selectSample(id) {
   const s = state.samples.find((x) => x.id === id);
   if (!s) return;
+  mailPanel.closeView();
   state.activeId = id;
   $('reqFrom').value = s.from;
   $('reqSubject').value = s.subject;
@@ -256,6 +267,7 @@ function selectSample(id) {
 function loadSaved(id) {
   const s = getSaved().find((x) => x.id === id);
   if (!s) return;
+  mailPanel.closeView();
   state.activeId = id;
   state.request = s.request;
   state.analysis = s.analysis;
@@ -272,6 +284,7 @@ function loadSaved(id) {
 }
 
 function newRequest() {
+  mailPanel.closeView();
   state.activeId = null;
   $('reqFrom').value = '';
   $('reqSubject').value = '';
@@ -570,7 +583,36 @@ async function saveQuoteToServer() {
 
 // ---- Ayarlar -----------------------------------------------------------------
 
+// Hesapla giriş yapılmışken: bölümlere ayrılmış Firma Bilgileri paneli (veriler sunucuda, firma bazında)
+const companyPanel = createCompanyPanel({
+  api,
+  toast,
+  onCompanyChange: (company) => {
+    state.serverSettings = settingsFromCompany(company);
+  },
+});
+
+// Excel ve raporlar: içe aktarma, raporlar, siparişler, OneDrive (giriş yapılmışken)
+const excelPanel = createExcelPanel({ api, toast });
+
+// Firmanın posta kutusundan gelen e-postalar ve AI yanıtları (giriş yapılmışken)
+const mailPanel = createMailPanel({
+  api,
+  toast,
+  onOpen: () => {
+    state.activeId = null; // örnek/kayıtlı talep vurgusunu kaldır
+    renderInbox();
+    renderSaved();
+  },
+});
+
 function openSettings() {
+  if (state.auth) {
+    if (state.user) companyPanel.open();
+    else openAuth('login');
+    return;
+  }
+  // Sunucusuz statik demo: basit form, tarayıcıda saklanır
   const form = $('settingsForm');
   const s = getSettings();
   for (const [k, v] of Object.entries(s)) if (form.elements[k]) form.elements[k].value = v;
@@ -606,6 +648,7 @@ function renderUser() {
   $('userChip').textContent = u ? u.name : '';
   $('userChip').title = u ? `${u.email}${u.emailVerified ? '' : ' (doğrulanmadı)'}` : '';
   $('logoutBtn').classList.toggle('hidden', !u);
+  $('excelBtn').classList.toggle('hidden', !u);
 
   // Doğrulanmamış hesap: kalıcı ve net uyarı
   const unverified = Boolean(u && !u.emailVerified);
@@ -651,6 +694,13 @@ async function loadUserData() {
   } catch (err) {
     toast(`Veriler yüklenemedi: ${err.message}`);
   }
+  try {
+    const { company } = await api('companies/current');
+    await mailPanel.start(company.id);
+  } catch (err) {
+    toast(`E-posta kutusu yüklenemedi: ${err.message}`);
+  }
+  excelPanel.handleOAuthReturn().catch((err) => toast(err.message));
 }
 
 /** Oturum açıldı (giriş, kayıt veya şifre sıfırlama sonrası). Pencereyi çağıran taraf kapatır. */
@@ -667,6 +717,8 @@ function onSignedOut({ message, success } = {}) {
   state.saved = [];
   state.serverSettings = null;
   state.verifyNotice = null;
+  companyPanel.reset();
+  mailPanel.reset();
   if (String(state.activeId).startsWith('teklif-')) state.activeId = null;
   renderUser();
   renderSaved();
@@ -684,7 +736,8 @@ async function logout() {
   } finally {
     setBusy(btn, false);
   }
-  if (state.samples[0]) selectSample(state.samples[0].id);
+  if (state.samples[0] && !state.auth) selectSample(state.samples[0].id);
+  else newRequest();
   onSignedOut({ success: 'Çıkış yaptınız.' });
 }
 
@@ -824,7 +877,8 @@ async function onAuthSubmit(e) {
       setAlert(
         form.querySelector('[data-success]'),
         state.mailDelivery
-          ? 'Bu adresle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi. Gelen kutunuzu (ve spam klasörünü) kontrol edin.'
+          ? // Gönderim sonucu bilerek bildirilmez (hesabın varlığı belli olmasın); bu yüzden "gönderildi" denmez
+            'İsteğiniz alındı. Bu adresle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı e-postayla gönderilecek. Birkaç dakika içinde gelmezse spam klasörünü kontrol edin veya tekrar deneyin.'
           : 'Geliştirme modu: e-posta gönderilmez. Bu adresle kayıtlı bir hesap varsa sıfırlama bağlantısı sunucu konsoluna yazıldı.',
       );
     } else if (view === 'reset') {
@@ -980,6 +1034,7 @@ function bindEvents() {
   $('sendBtn').addEventListener('click', sendEmail);
 
   $('settingsBtn').addEventListener('click', openSettings);
+  $('excelBtn').addEventListener('click', () => excelPanel.open().catch((err) => toast(err.message)));
   $('settingsDialog').addEventListener('close', onSettingsClose);
 
   // Hesap

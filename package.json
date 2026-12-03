@@ -17,7 +17,8 @@
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
     "db:import-legacy": "node scripts/import-legacy-db.js",
-    "check:secrets": "node scripts/check-secrets.js --history"
+    "check:secrets": "node scripts/check-secrets.js --history",
+    "workbench": "node scripts/ai-workbench.js"
   },
   "license": "MIT",
   "dependencies": {
@@ -25,14 +26,24 @@
     "@prisma/adapter-better-sqlite3": "7.10.1",
     "@prisma/client": "7.10.1",
     "cookie-parser": "^1.4.7",
+    "dejavu-fonts-ttf": "^2.37.3",
+    "exceljs": "4.4.0",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
+    "nodemailer": "^10.6.1",
+    "pdfkit": "^0.21.0",
     "prisma": "7.10.1",
+    "yauzl": "3.4.0",
     "zod": "^4.6.7"
   },
   "type": "module",
   "engines": {
     "node": ">=24.7"
+  },
+  "overrides": {
+    "uuid": "11.1.1"
   }
 }

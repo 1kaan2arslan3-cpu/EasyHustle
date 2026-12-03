@@ -19,7 +19,7 @@ Gelen müşteri taleplerini analiz eder, ürün kataloğuyla eşleştirir, fiyat
 
 | Mod | Ne zaman | Analiz / e-posta | Hesap ve veriler |
 |---|---|---|---|
-| **AI** | Sunucu çalışıyor ve `ANTHROPIC_API_KEY` tanımlı | Claude (varsayılan `claude-opus-5-5`) | Giriş zorunlu, veriler SQLite'ta |
+| **AI** | Sunucu çalışıyor ve `OPENAI_API_KEY` (veya `ANTHROPIC_API_KEY`) tanımlı | OpenAI (varsayılan `gpt-6-luna`) veya Claude | Giriş zorunlu, veriler SQLite'ta |
 | **Demo** | Sunucu çalışıyor, anahtar yok | Kural tabanlı motor + şablon | Giriş zorunlu, veriler SQLite'ta |
 | **Statik demo** | GitHub Pages (sunucu yok) | Tarayıcıda kural tabanlı motor + şablon | Giriş yok, veriler tarayıcıda (localStorage) |
 

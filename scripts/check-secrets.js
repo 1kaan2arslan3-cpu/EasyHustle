@@ -95,7 +95,7 @@ function localSecretValues() {
       if (!m) continue;
       const [, key, value] = m;
       // Gizli olmayan ayarları atla
-      if (!value || value.length < 8 || /^(NODE_ENV|PORT|APP_URL|APP_NAME|CORS_ORIGINS|TRUST_PROXY|COOKIE_SAMESITE|EMAIL_VERIFICATION_TTL_HOURS|CLAUDE_MODEL|CLAUDE_EFFORT|DEMO_MODE|MAIL_FROM|MAIL_REPLY_TO|RESEND_API_URL|BREVO_API_URL|SMTP_HOST|SMTP_PORT)$/.test(key)) continue;
+      if (!value || value.length < 8 || /^(NODE_ENV|PORT|APP_URL|APP_NAME|CORS_ORIGINS|TRUST_PROXY|COOKIE_SAMESITE|EMAIL_VERIFICATION_TTL_HOURS|CLAUDE_MODEL|CLAUDE_EFFORT|DEMO_MODE|AI_PROVIDER|AI_WORKBENCH|OPENAI_MODEL|OPENAI_BASE_URL|OPENAI_TIMEOUT_MS|MAIL_FROM|MAIL_REPLY_TO|RESEND_API_URL|BREVO_API_URL|SMTP_HOST|SMTP_PORT)$/.test(key)) continue;
       if (key === 'DATABASE_URL' && value.startsWith('file:')) continue;
       values.push({ key, value, file: f });
     }

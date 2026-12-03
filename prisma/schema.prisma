@@ -43,6 +43,7 @@ model User {
   settings    CompanySettings?
   quotes      Quote[]
   emailLogs   EmailLog[]
+  memberships CompanyMember[]
 
   @@map("users")
 }
@@ -77,7 +78,122 @@ model EmailToken {
   @@map("email_tokens")
 }
 
-/// Teklif e-postalarındaki imza ve koşullar (kullanıcı başına bir kayıt).
+enum CompanyRole {
+  owner /// firmayı oluşturan; her şeyi yönetir
+  admin /// firma bilgileri, ürünler ve banka bilgilerini yönetir
+  member /// firma bilgilerini ve ürünleri görüntüler; banka bilgilerine erişemez
+}
+
+/// Firma (tenant). Bütün ticari veriler (ürünler, koşullar, banka hesapları) companyId ile bu kayda bağlıdır.
+/// Her sorgu companyId ile sınırlandırılır; bir firmanın verisi başka bir firmanın isteğinde asla görünmez.
+model Company {
+  id            String    @id @default(uuid()) /// company_id
+  name          String    @default("")
+  sector        String    @default("general") /// src/company/sectors.js içindeki anahtar
+  description   String?
+  address       String?
+  city          String?
+  country       String?
+  phone         String?
+  email         String?
+  website       String?
+  taxNumber     String?
+  contactName   String? /// e-posta imzasındaki yetkili / ekip adı
+  validityDays  Int       @default(30) /// teklif geçerlilik süresi (gün)
+  salesTerms    Json? /// satış ve ticaret koşulları (ödeme, Incoterm, teslimat, iade, AI talimatları…)
+  logistics     Json? /// paketleme ve lojistik bilgileri
+  customFields  Json? /// sektöre özel ek firma alanları (ileride)
+  logoData      Bytes?
+  logoMime      String?
+  logoUpdatedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  members      CompanyMember[]
+  products     Product[]
+  bankAccounts CompanyBankAccount[]
+  // E-posta otomasyonu (ayrı modül; firma bilgilerini değiştirmez)
+  mailbox      CompanyMailbox?
+  automation   EmailAutomationSettings?
+  emailThreads EmailThread[]
+  emailEvents  EmailEvent[]
+  proformas    Proforma[]
+  // Excel / tablo sistemi
+  importJobs       ImportJob[]
+  auditLogs        AuditLog[]
+  microsoftAccount MicrosoftConnection?
+  syncedWorkbooks  SyncedWorkbook[]
+  orders           Order[]
+  aiJobs           AiJob[] // GEÇİCİ: Claude Workbench demo kuyruğu
+
+  @@map("companies")
+}
+
+/// Kullanıcı ↔ firma üyeliği ve rolü. Bir kullanıcı ileride birden fazla firmada, bir firma birden fazla kullanıcıyla çalışabilir.
+model CompanyMember {
+  companyId String
+  userId    String
+  role      CompanyRole @default(member)
+  createdAt DateTime    @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, userId])
+  @@index([userId])
+  @@map("company_members")
+}
+
+/// Firmanın sattığı / ürettiği ürün veya hizmet. Sektöre özel ve serbest özellikler `attributes` içindedir:
+///   { "fields": { "composition": "%100 pamuk", ... }, "custom": [{ "label": "...", "value": "..." }] }
+model Product {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  sku         String? /// ürün kodu
+  skuKey      String? /// SKU karşılaştırma anahtarı (boşluksuz, ASCII büyük harf) — firma içinde tekil
+  description String?
+  category    String?
+  unit        String? /// ölçü birimi (adet, kg, m², …)
+  unitPrice   Decimal?
+  currency    String? /// ISO 4217 (USD, EUR, TRY…)
+  minOrderQty Decimal?
+  leadTime    String? /// üretim / tedarik süresi (metin, müşteriye gösterilen)
+  packaging   String?
+  // ---- Envanter (AI satış kararları yalnızca bu kayıtlı değerlere dayanır; boş = bilinmiyor) ----
+  stockQuantity      Decimal? /// şu an stokta hazır miktar
+  productionCapacity Decimal? /// kayıtlı üretim süresi içinde üretilebilecek en fazla miktar
+  leadTimeDays       Int? /// üretim/tedarik süresi (gün) — teslim tarihi hesapları için
+  dimensions         String? /// kayıtlı ölçüler (ör. "70 x 140 cm")
+  attributes  Json?
+  isActive    Boolean  @default(true) /// pasif ürünler AI bağlamına girmez
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, skuKey])
+  @@index([companyId, name])
+  @@map("products")
+}
+
+/// Banka hesabı. Hesap ayrıntıları (IBAN, hesap no, SWIFT…) AES-256-GCM ile şifrelenmiş olarak `encryptedData` içinde saklanır;
+/// şifreleme firmaya bağlıdır (companyId ek doğrulama verisi), kayıt başka firmaya taşınırsa çözülemez.
+model CompanyBankAccount {
+  id            String   @id @default(uuid())
+  companyId     String
+  encryptedData String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("company_bank_accounts")
+}
+
+/// ESKİ: teklif imzası ve koşulları (kullanıcı başına). 2026-11 itibarıyla veriler `companies` tablosuna aktarıldı;
+/// tablo yedek olarak korunur ve artık yazılmaz. Yeni kod Company modelini kullanır.
 model CompanySettings {
   userId              String   @id
   companyName         String
@@ -134,4 +250,403 @@ model EmailLog {
 
   @@index([userId])
   @@map("email_log")
+}
+
+// ---------------------------------------------------------------------------------
+// E-posta otomasyonu: firmanın posta kutusu, gelen/giden mesajlar ve AI taslakları.
+// Bütün kayıtlar companyId taşır; sorgular her zaman companyId ile sınırlandırılır.
+// ---------------------------------------------------------------------------------
+
+enum MailboxStatus {
+  unverified /// kaydedildi, bağlantı henüz doğrulanmadı
+  active /// IMAP (ve SMTP ile gönderimde SMTP) girişi başarılı: adres firmaya ait ve yetkili
+  error /// son bağlantı denemesi başarısız
+}
+
+enum MailSendVia {
+  smtp /// firmanın kendi posta sunucusu (aynı hesap)
+  platform /// EasyHustle e-posta servisi (Brevo/Resend); gönderen adres serviste doğrulanmış olmalı
+}
+
+enum AutomationMode {
+  manual /// AI taslak hazırlar, yetkili onaylayınca gönderilir (varsayılan)
+  auto /// kurallara uyan yanıtlar doğrudan gönderilir; riskli olanlar onaya düşer
+}
+
+enum EmailDirection {
+  inbound
+  outbound
+}
+
+enum EmailStatus {
+  // gelen
+  received /// alındı, AI işlemesi bekliyor
+  processing /// AI işliyor
+  processed /// taslak oluşturuldu
+  failed /// işlenemedi (yeniden denenecek veya elle tekrar)
+  ignored /// otomatik yanıt, döngü, kendi gönderdiğimiz vb.
+  // giden
+  pending_approval /// yetkili onayı bekliyor
+  approved /// gönderim sırasında
+  sending
+  sent
+  send_failed
+  rejected
+}
+
+/// Firmanın bağlı posta kutusu. Şifre / uygulama şifresi AES-256-GCM ile şifreli (encryptedSecret).
+model CompanyMailbox {
+  id              String        @id @default(uuid())
+  companyId       String        @unique
+  provider        String        @default("imap") /// gmail (Gmail API + OAuth) | imap (IMAP/SMTP + uygulama şifresi)
+  emailAddress    String /// gönderici ve alıcı adres (her zaman küçük harf)
+  displayName     String?
+  imapHost        String?
+  imapPort        Int?
+  imapSecure      Boolean       @default(true)
+  smtpHost        String?
+  smtpPort        Int?
+  smtpSecure      Boolean       @default(true)
+  username        String?
+  encryptedSecret String /// imap: parola; gmail: OAuth yenileme belirteci (refresh token) — şifreli
+  gmailHistoryId  String? /// Gmail: son okunan geçmiş noktası
+  sendVia         MailSendVia   @default(smtp)
+  status          MailboxStatus @default(unverified)
+  lastError       String?
+  verifiedAt      DateTime?
+  lastSyncAt      DateTime?
+  lastUid         Int           @default(0)
+  uidValidity     String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("company_mailboxes")
+}
+
+/// AI e-posta otomasyonu ayarları (firma başına).
+model EmailAutomationSettings {
+  companyId             String         @id
+  mode                  AutomationMode @default(manual)
+  processingEnabled     Boolean        @default(true) /// gelen e-postalar için AI taslağı hazırlansın mı
+  autoSendMinConfidence Float          @default(0.8)
+  updatedAt             DateTime       @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("email_automation_settings")
+}
+
+/// Müşteriyle yazışma (konuşma).
+model EmailThread {
+  id            String   @id @default(uuid())
+  companyId     String
+  subject       String
+  customerEmail String
+  customerName  String?
+  /// new | analyzed | auto_replied | proforma_sent | awaiting_approval | awaiting_customer | missing_info | not_fulfillable | completed | error
+  status        String   @default("new")
+  customerCompany String?
+  request       Json? /// AI'ın e-postadan çıkardığı talep (ürün, miktar, ölçü, paketleme, teslimat, ödeme, son tarih…)
+  evaluation    Json? /// envanter kontrolü sonucu + kararda kullanılan kayıtlı veriler (denetim için anlık kopya)
+  decision      String? /// fulfillable | partial | not_fulfillable
+  deadlineDate  DateTime? /// müşterinin e-postada açıkça belirttiği son tarih (yoksa null — tahmin edilmez)
+  deadlineText  String? /// son tarihin e-postadaki ifadesi
+  completedAt   DateTime?
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  messages EmailMessage[]
+
+  @@index([companyId, lastMessageAt])
+  @@map("email_threads")
+}
+
+/// Gelen veya giden e-posta. Giden kayıtlar AI taslağı olarak başlar (sourceMessageId = yanıtlanan gelen e-posta).
+model EmailMessage {
+  id                String         @id @default(uuid())
+  companyId         String
+  threadId          String
+  direction         EmailDirection
+  status            EmailStatus
+  messageId         String /// RFC 5322 Message-ID (tekrar işlemeyi önler)
+  inReplyTo         String?
+  references        String?
+  fromAddress       String
+  fromName          String?
+  toAddress         String
+  subject           String
+  textBody          String
+  attachments       Json? /// yalnızca meta veri: [{ filename, contentType, size }]
+  receivedAt        DateTime?
+  sentAt            DateTime?
+  sourceMessageId   String?        @unique /// taslak → yanıtladığı gelen mesaj (her gelen mesaja en fazla bir taslak)
+  ai                Json? /// AI analizi (dil, niyet, eşleşen ürünler, özet)
+  flags             Json? /// güvenlik kontrolü bulguları [{ code, message }]
+  attempts          Int            @default(0)
+  nextAttemptAt     DateTime?
+  lastError         String?
+  providerMessageId String?
+  deliveryMode      String? /// gmail | smtp | platform
+  externalId        String? /// sağlayıcıdaki mesaj kimliği (Gmail message id)
+  externalThreadId  String? /// sağlayıcıdaki konuşma kimliği (Gmail thread id) — yanıt aynı konuşmaya gider
+  proformaId        String? /// e-postaya eklenen proforma
+  approvedByUserId  String?
+  approvedAt        DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  thread EmailThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  aiJobs AiJob[] // GEÇİCİ: Claude Workbench demo kuyruğu
+
+  @@unique([companyId, messageId])
+  @@index([companyId, status])
+  @@index([threadId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@map("email_messages")
+}
+
+/// Denetim kaydı: alma, işleme, onay, gönderim ve hatalar.
+model EmailEvent {
+  id          String   @id @default(uuid())
+  companyId   String
+  threadId    String?
+  messageId   String?
+  type        String /// received | duplicate | ignored | processed | process_failed | approved | rejected | edited | sent | send_failed | mailbox_*
+  actorUserId String?
+  detail      Json?
+  createdAt   DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@map("email_events")
+}
+/// Proforma fatura (ön fatura). Resmi fatura / e-fatura DEĞİLDİR. Tutarlar backend'de hesaplanır ve doğrulanır.
+model Proforma {
+  id              String   @id @default(uuid())
+  companyId       String
+  number          String /// firma içinde tekil (PI-2026-0001)
+  threadId        String?
+  status          String   @default("draft") /// draft | sent | void
+  currency        String
+  total           Decimal
+  data            Json /// satıcı, alıcı, kalemler, toplamlar, koşullar (PDF'in kaynağı)
+  pdf             Bytes
+  createdByUserId String? /// null: sistem (AI akışı)
+  sentAt          DateTime?
+  createdAt       DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, number])
+  @@index([companyId, createdAt])
+  @@map("proformas")
+}
+
+/// Gmail OAuth bağlantısı sırasında kısa ömürlü durum (CSRF koruması + PKCE).
+model OAuthState {
+  id           String   @id @default(uuid())
+  stateHash    String   @unique
+  companyId    String
+  userId       String
+  provider     String   @default("google") /// google | microsoft
+  codeVerifier String
+  displayName  String?
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@map("oauth_states")
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Excel / tablo sistemi. Veritabanı tek doğru kaynaktır; Excel yalnızca veri alışverişi ve raporlama arayüzüdür.
+// ---------------------------------------------------------------------------------------------------------
+
+/// İçe aktarma işi: yükle → önizle → uygula → (gerekirse) geri al. Satırlar önizlemede doğrulanmış halde saklanır.
+model ImportJob {
+  id           String    @id @default(uuid())
+  companyId    String
+  userId       String
+  source       String    @default("upload") /// upload | onedrive
+  fileName     String
+  fileType     String /// xlsx | csv
+  fileHash     String /// sha256 (tekrar işleme koruması)
+  sheetName    String?
+  mapping      Json? /// { "Sütun başlığı": "alan" }
+  mappingHash  String?
+  status       String    @default("preview") /// preview | applying | applied | failed | rolled_back | discarded
+  totals       Json? /// { rows, valid, invalid, create, update, unchanged }
+  issues       Json? /// satır bazında hatalar (en fazla 500)
+  rows         Json? /// doğrulanmış satırlar (uygulama bunları kullanır)
+  error        String?
+  appliedAt    DateTime?
+  rolledBackAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  changes ImportChange[]
+
+  @@index([companyId, createdAt])
+  @@index([companyId, fileHash])
+  @@map("import_jobs")
+}
+
+/// İçe aktarmanın ürün üzerindeki her değişikliği (önceki / sonraki değerler) — geri alma ve denetim için.
+model ImportChange {
+  id        String   @id @default(uuid())
+  jobId     String
+  companyId String
+  productId String
+  action    String /// create | update
+  before    Json?
+  after     Json
+  createdAt DateTime @default(now())
+
+  job ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@index([companyId, productId])
+  @@map("import_changes")
+}
+
+/// Denetim kaydı (içe / dışa aktarma, geri alma, Microsoft bağlantısı, eşitleme).
+model AuditLog {
+  id         String   @id @default(uuid())
+  companyId  String
+  userId     String?
+  action     String
+  targetType String?
+  targetId   String?
+  detail     Json?
+  createdAt  DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Firmanın Microsoft hesabı (OneDrive / SharePoint) bağlantısı. Yenileme belirteci şifreli saklanır.
+model MicrosoftConnection {
+  id                String   @id @default(uuid())
+  companyId         String   @unique
+  accountEmail      String
+  accountId         String
+  tenantId          String?
+  encryptedToken    String
+  scopes            String
+  status            String   @default("active") /// active | reconnect | error
+  lastError         String?
+  connectedByUserId String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("microsoft_connections")
+}
+
+/// Bağlı Excel çalışma kitabı (OneDrive / SharePoint) ve eşitleme durumu. Çakışmada üzerine yazılmaz.
+model SyncedWorkbook {
+  id           String    @id @default(uuid())
+  companyId    String
+  driveId      String
+  itemId       String
+  name         String
+  webUrl       String?
+  direction    String    @default("import") /// import | export
+  sheetName    String?
+  reportType   String? /// dışa aktarımda hangi rapor yazılır
+  reportParams Json? /// dışa aktarılan raporun parametreleri
+  lastETag     String?
+  lastSyncedAt DateTime?
+  status       String    @default("ok") /// ok | conflict | error | reconnect
+  lastError    String?
+  conflict     Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, driveId, itemId])
+  @@map("synced_workbooks")
+}
+
+/// Satış siparişi (gerçek satış verisi): onaylanan proformadan, elle veya içe aktarmayla oluşur.
+model Order {
+  id              String   @id @default(uuid())
+  companyId       String
+  number          String /// firma içinde tekil
+  source          String   @default("manual") /// proforma | manual | import
+  proformaId      String?
+  status          String   @default("confirmed") /// confirmed | delivered | cancelled
+  orderDate       DateTime
+  customerName    String?
+  customerCompany String?
+  customerEmail   String?
+  country         String?
+  currency        String
+  total           Decimal
+  notes           String?
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lines   OrderLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, orderDate])
+  @@map("orders")
+}
+
+model OrderLine {
+  id        String  @id @default(uuid())
+  orderId   String
+  companyId String
+  productId String?
+  sku       String?
+  name      String
+  quantity  Decimal
+  unit      String?
+  unitPrice Decimal
+  total     Decimal
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([companyId, productId])
+  @@map("order_lines")
+}
+
+/// GEÇİCİ DEMO — Claude Workbench kuyruğu. API anahtarı olmadan geliştirme ortamında AI adımlarını
+/// (talep çıkarımı / yanıt metni) geliştirici oturumundaki Claude'a devreder. Canlı ortamda hiç kullanılmaz.
+/// Kaldırmak için: src/ai/workbench.js, scripts/ai-workbench.js ve bu model (KURULUM.md → Claude Workbench).
+model AiJob {
+  id             String    @id @default(uuid())
+  companyId      String
+  messageId      String /// işlenen gelen e-posta (email_messages.id)
+  task           String /// extract | reply
+  inputHash      String /// istemin SHA-256 özeti — aynı istem için tek iş
+  status         String    @default("pending") /// pending | done | failed | superseded
+  input          String /// şifreli (DATA_ENCRYPTION_KEY) istem: { system, user }
+  output         String? /// şifreli, şemayla doğrulanmış JSON yanıt
+  error          String?
+  submitAttempts Int       @default(0) /// şemaya uymadığı için reddedilen yanıt sayısı
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  message EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, task, inputHash])
+  @@index([status, createdAt])
+  @@index([messageId, task])
+  @@map("ai_jobs")
 }

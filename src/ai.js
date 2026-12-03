@@ -1,16 +1,55 @@
-// Claude API ile talep analizi ve e-posta taslağı üretimi.
+// AI sağlayıcıları: OpenAI (OPENAI_API_KEY) veya Anthropic Claude (ANTHROPIC_API_KEY).
+// Seçim: AI_PROVIDER=openai|anthropic ile zorlanabilir; yoksa önce OpenAI, sonra Anthropic anahtarı aranır.
+// AI_PROVIDER=workbench: API sağlayıcıları kullanılmaz; e-postalar GEÇİCİ Claude Workbench ile işlenir (src/ai/select.js).
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
+import { createOpenAIParser, openAiConfigFromEnv } from './ai/openai.js';
 
-export const MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
 const EFFORT = process.env.CLAUDE_EFFORT || 'medium';
 
 const client = new Anthropic();
 
+/** AI_PROVIDER=workbench: e-posta AI adımları GEÇİCİ Claude Workbench kuyruğuyla işlenir (src/ai/workbench.js). */
+export function wantsWorkbench(env = process.env) {
+  return String(env.AI_PROVIDER ?? '').trim().toLowerCase() === 'workbench';
+}
+
+/**
+ * Anlık (API ile) çalışan AI sağlayıcısı. AI_PROVIDER=workbench iken null döner: OpenAI / Claude API kodu yerinde
+ * kalır ama hiçbir yerde çağrılmaz (anahtar .env'de olsa bile ücretli istek gitmez).
+ * @returns {'openai' | 'anthropic' | null}
+ */
+export function resolveAiProvider(env = process.env) {
+  if (env.DEMO_MODE === '1') return null;
+  if (wantsWorkbench(env)) return null;
+  const hasOpenAI = Boolean(String(env.OPENAI_API_KEY ?? '').trim());
+  const hasAnthropic = Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
+  const pref = String(env.AI_PROVIDER ?? '').trim().toLowerCase();
+  if (pref === 'openai') return hasOpenAI ? 'openai' : null;
+  if (pref === 'anthropic') return hasAnthropic ? 'anthropic' : null;
+  if (hasOpenAI) return 'openai';
+  if (hasAnthropic) return 'anthropic';
+  return null;
+}
+
+/** Etkin sağlayıcı ve model (sunucu başlarken .env yüklendikten sonra okunur). */
+export const AI_PROVIDER = resolveAiProvider();
+export const MODEL = AI_PROVIDER === 'openai' ? openAiConfigFromEnv().model : CLAUDE_MODEL;
+
 export function isAiConfigured() {
-  if (process.env.DEMO_MODE === '1') return false;
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+  return Boolean(resolveAiProvider());
+}
+
+let openAiParse = null;
+/** Etkin sağlayıcıyla yapılandırılmış (zod şemalı) çağrı. */
+export async function parseStructured({ system, user, schema, name }) {
+  if (resolveAiProvider() === 'openai') {
+    openAiParse ??= createOpenAIParser(openAiConfigFromEnv());
+    return openAiParse({ system, user, schema, name });
+  }
+  return parseWithClaude({ system, user, schema });
 }
 
 // ---- Şemalar ---------------------------------------------------------------
@@ -55,9 +94,13 @@ function catalogForPrompt(catalog) {
     .join('\n');
 }
 
-async function parseWithClaude({ system, user, schema }) {
+/**
+ * Yapılandırılmış (zod şemalı) Claude çağrısı. `system` metin veya metin blokları dizisi olabilir
+ * (değişmeyen bloklara cache_control eklenerek önbellekten okunur).
+ */
+export async function parseWithClaude({ system, user, schema }) {
   const response = await client.beta.messages.parse({
-    model: MODEL,
+    model: CLAUDE_MODEL,
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
@@ -102,7 +145,7 @@ Konu: ${request.subject || '-'}
 ${request.body}
 </email>`;
 
-  const result = await parseWithClaude({ system, user, schema: AnalysisSchema });
+  const result = await parseStructured({ system, user, schema: AnalysisSchema, name: 'analysis' });
   // Katalogda olmayan kodları temizle
   const codes = new Set(catalog.products.map((p) => p.code));
   for (const item of result.items) {
@@ -139,6 +182,6 @@ ${JSON.stringify(quote, null, 2)}
 Firma bilgileri:
 ${JSON.stringify(settings, null, 2)}`;
 
-  const result = await parseWithClaude({ system, user, schema: EmailSchema });
+  const result = await parseStructured({ system, user, schema: EmailSchema, name: 'email' });
   return { ...result, source: 'ai' };
 }

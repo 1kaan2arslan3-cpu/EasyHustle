@@ -334,4 +334,13 @@ describe('yapılandırma', () => {
     assert.equal(createEmailServiceFromConfig(dev).providerName, 'console');
     assert.equal(createEmailServiceFromConfig(dev).delivers, false);
   });
+
+  test('canlıda Resend deneme göndericisi (resend.dev) reddedilir; doğrulanmış alan adı kabul edilir', () => {
+    const prod = { NODE_ENV: 'production', APP_URL: 'https://a.example', RESEND_API_KEY: API_KEY };
+    assert.throws(() => loadConfig({ ...prod, MAIL_FROM: 'EasyHustle <onboarding@resend.dev>' }, process.cwd()), /deneme adresi/);
+    assert.throws(() => loadConfig({ ...prod, MAIL_FROM: 'onboarding@RESEND.dev' }, process.cwd()), /deneme adresi/);
+    assert.equal(loadConfig({ ...prod, MAIL_FROM: FROM }, process.cwd()).email.from, FROM);
+    // Geliştirmede deneme göndericisi serbest (yalnızca hesap sahibine gider)
+    assert.equal(loadConfig({ RESEND_API_KEY: API_KEY }, process.cwd()).email.from, 'EasyHustle <onboarding@resend.dev>');
+  });
 });

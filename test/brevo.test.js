@@ -1,5 +1,5 @@
 // Brevo sağlayıcısı: sahte Brevo HTTP API'sine gerçek istek → istek biçimi, hata eşlemesi,
-// yapılandırma (Brevo öncelikli, MAIL_FROM zorunlu) ve kayıt akışında doğrulama e-postası.
+// yapılandırma (Resend ana servis, Brevo yalnızca Resend yoksa; MAIL_FROM zorunlu) ve kayıt akışında doğrulama e-postası.
 import { test, before, after, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -169,11 +169,14 @@ describe('Brevo sağlayıcısı', () => {
 });
 
 describe('Brevo yapılandırması', () => {
-  test('anahtar biçimi denetlenir, MAIL_FROM zorunlu, Brevo Resend\'den önceliklidir', () => {
+  test('anahtar biçimi denetlenir, MAIL_FROM zorunlu, Resend Brevo\'dan önceliklidir', () => {
     assert.throws(() => loadConfig({ BREVO_API_KEY: 're_yanlis_anahtar_123', MAIL_FROM: FROM }, process.cwd()), /xkeysib-/);
     assert.throws(() => loadConfig({ BREVO_API_KEY: API_KEY }, process.cwd()), /MAIL_FROM/);
     const both = loadConfig({ BREVO_API_KEY: API_KEY, RESEND_API_KEY: 're_test_ABCdef123456789', MAIL_FROM: FROM }, process.cwd());
-    assert.equal(createEmailServiceFromConfig(both).providerName, 'brevo');
+    assert.equal(createEmailServiceFromConfig(both).providerName, 'resend');
+    // Kalan (kullanılmayan) Brevo anahtarı, Resend varken Brevo'ya özgü MAIL_FROM kuralıyla açılışı engellemez
+    const leftover = loadConfig({ BREVO_API_KEY: API_KEY, RESEND_API_KEY: 're_test_ABCdef123456789' }, process.cwd());
+    assert.equal(createEmailServiceFromConfig(leftover).providerName, 'resend');
     const dev = loadConfig({}, process.cwd());
     assert.equal(dev.email.brevoApiKey, null);
     assert.equal(createEmailServiceFromConfig(dev).providerName, 'console');

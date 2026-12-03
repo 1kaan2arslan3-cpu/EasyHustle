@@ -27,6 +27,10 @@ export function createEmailService({ provider, from, replyTo = null, appUrl, app
     get providerName() {
       return provider.name;
     },
+    /** Alttaki sağlayıcı (firma adına "platform" gönderimi bunu kullanır; gönderen adresi orada belirlenir). */
+    get provider() {
+      return provider;
+    },
 
     /** @param {{ to: string, username: string, token: string, expiresInHours: number, idempotencyKey?: string }} p */
     sendVerification({ to, username, token, expiresInHours, idempotencyKey }) {
@@ -49,13 +53,13 @@ export function createEmailService({ provider, from, replyTo = null, appUrl, app
   };
 }
 
-/** Yapılandırmadan servis: BREVO_API_KEY varsa Brevo, yoksa RESEND_API_KEY varsa Resend, ikisi de yoksa geliştirme (konsol) modu. */
+/** Yapılandırmadan servis: RESEND_API_KEY varsa Resend (ana servis), yoksa BREVO_API_KEY varsa Brevo, ikisi de yoksa geliştirme (konsol) modu. */
 export function createEmailServiceFromConfig(config) {
   const { brevoApiKey, brevoApiUrl, resendApiKey, resendApiUrl, from, replyTo } = config.email;
-  const provider = brevoApiKey
-    ? createBrevoProvider({ apiKey: brevoApiKey, baseUrl: brevoApiUrl })
-    : resendApiKey
-      ? createResendProvider({ apiKey: resendApiKey, baseUrl: resendApiUrl })
+  const provider = resendApiKey
+    ? createResendProvider({ apiKey: resendApiKey, baseUrl: resendApiUrl })
+    : brevoApiKey
+      ? createBrevoProvider({ apiKey: brevoApiKey, baseUrl: brevoApiUrl })
       : createConsoleProvider({ redact: config.isProduction }); // canlıda token'lar günlüğe yazılmaz
   return createEmailService({ provider, from, replyTo, appUrl: config.appUrl, appName: config.appName });
 }
