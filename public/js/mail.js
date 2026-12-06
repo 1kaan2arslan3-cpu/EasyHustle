@@ -84,9 +84,11 @@ function setBusy(btn, busy) {
   if (busy) {
     btn.dataset.idleLabel ??= btn.textContent;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.textContent = btn.dataset.loading || btn.textContent;
   } else {
     btn.disabled = false;
+    btn.removeAttribute('aria-busy');
     if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
   }
 }
@@ -210,7 +212,10 @@ export function createMailPanel({ api, toast, onOpen }) {
     if (!o.mailbox) {
       line = o.canManage ? 'Posta kutusu bağlı değil. <button type="button" class="link-btn" data-open-mail-settings>Bağla</button>' : 'Firmanın posta kutusu henüz bağlanmadı.';
     } else if (o.mailbox.status === 'error') {
-      line = `<span class="text-warn">⚠ ${esc(o.mailbox.emailAddress)}: ${esc(o.mailbox.lastError || 'bağlantı hatası')}</span>`;
+      // Hata durumu: ne oldu + nasıl düzelir (yönetici için "Yeniden bağla")
+      line = `<span class="status-error"><strong>Posta kutusuna erişilemiyor.</strong> ${esc(o.mailbox.emailAddress)}: ${esc(o.mailbox.lastError || 'bağlantı hatası')}${
+        o.canManage ? ' <button type="button" class="link-btn" data-open-mail-settings>Yeniden bağla</button>' : ''
+      }</span>`;
     } else {
       line = `${o.mailbox.provider === 'gmail' ? 'Gmail · ' : ''}${esc(o.mailbox.emailAddress)} · ${mode}${o.mailbox.lastSyncAt ? ` · son eşitleme ${fmtDate(o.mailbox.lastSyncAt)}` : ' · henüz eşitlenmedi'}`;
     }
@@ -223,8 +228,14 @@ export function createMailPanel({ api, toast, onOpen }) {
     const list = $('mailThreadList');
     st.threads = st.all.filter(FILTERS[st.filter]);
     if (!st.threads.length) {
-      const empty = { all: 'Henüz e-posta yok.', pending: 'Onay bekleyen talep yok.', sent: 'Gönderilmiş yanıt yok.', failed: 'Hatalı işlem yok.' }[st.filter];
-      list.innerHTML = `<li class="empty">${empty}</li>`;
+      // Boş durum: ne olduğunu ve sırada ne olacağını söyler
+      const empty = {
+        all: ['Henüz e-posta yok', 'Posta kutusuna gelen talepler burada listelenir.'],
+        pending: ['Onayınızı bekleyen talep yok', 'AI\'ın tek başına yanıtlayamadığı talepler buraya düşer.'],
+        sent: ['Henüz gönderilen yanıt yok', 'Onayladığınız ve otomatik gönderilen yanıtlar burada görünür.'],
+        failed: ['Hatalı işlem yok', 'Gönderilemeyen yanıtlar burada toplanır.'],
+      }[st.filter];
+      list.innerHTML = `<li class="empty"><strong>${empty[0]}</strong><span>${empty[1]}</span></li>`;
       return;
     }
     list.innerHTML = st.threads
@@ -597,7 +608,7 @@ export function createMailPanel({ api, toast, onOpen }) {
       await refresh({ quiet: true });
       await openThread(st.activeId, { keepScroll: true });
     } catch (err) {
-      toast(err.message, 4000);
+      toast(err.message, 4000, 'error');
     }
   }
 
@@ -674,7 +685,7 @@ export function createMailPanel({ api, toast, onOpen }) {
       await openSettings();
       await refresh({ quiet: true });
     } catch (err) {
-      toast(err.message, 4000);
+      toast(err.message, 4000, 'error');
     }
   }
 
@@ -690,7 +701,7 @@ export function createMailPanel({ api, toast, onOpen }) {
       toast(mode === 'auto' ? 'Otomatik gönderim açık' : 'Manuel onay modu açık');
       await refresh({ quiet: true });
     } catch (err) {
-      toast(err.message, 4000);
+      toast(err.message, 4000, 'error');
     } finally {
       setBusy(btn, false);
     }
@@ -704,7 +715,7 @@ export function createMailPanel({ api, toast, onOpen }) {
       toast(r.syncError ? `Posta kutusu okunamadı: ${r.syncError}` : `${r.sync?.created ?? 0} yeni e-posta · ${r.processed} işlendi · ${r.sent} gönderildi`, 4000);
       await refresh();
     } catch (err) {
-      toast(err.message, 4000);
+      toast(err.message, 4000, 'error');
     } finally {
       setBusy(btn, false);
     }

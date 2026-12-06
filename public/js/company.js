@@ -141,9 +141,11 @@ function setBusy(btn, busy) {
   if (busy) {
     btn.dataset.idleLabel ??= btn.textContent;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.textContent = btn.dataset.loading || btn.textContent;
   } else {
     btn.disabled = false;
+    btn.removeAttribute('aria-busy');
     if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
   }
 }
