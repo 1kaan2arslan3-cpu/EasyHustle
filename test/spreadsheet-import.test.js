@@ -10,7 +10,7 @@ const { loadConfig } = await import('../src/config.js');
 const { createEmailService } = await import('../src/email/service.js');
 const { createMemoryProvider } = await import('../src/email/providers.js');
 const { autoMap, validateMapping, normalizeHeader } = await import('../src/spreadsheet/mapping.js');
-const { parseNumberCell, detectNumberLocale, normalizeCurrency } = await import('../src/spreadsheet/validate.js');
+const { parseNumberCell, detectNumberLocale, normalizeCurrency, headerCurrency, readRow } = await import('../src/spreadsheet/validate.js');
 const { buildPlan } = await import('../src/spreadsheet/importer.js');
 const { MAX_PRODUCTS } = await import('../src/company/service.js');
 
@@ -145,6 +145,23 @@ describe('sayı ve para birimi okuma', () => {
     assert.equal(detectNumberLocale(['3.85', '1,234.50']), 'en');
     assert.equal(normalizeCurrency('tl'), 'TRY');
     assert.equal(normalizeCurrency('Euro'), 'EUR');
+  });
+
+  test('fiyat başlığındaki para birimi; öncelik: sütun > hücre işareti > başlık > varsayılan; fiyatsız satıra yazılmaz', () => {
+    assert.equal(headerCurrency('Birim Fiyat (USD)'), 'USD');
+    assert.equal(headerCurrency('Fiyat TL'), 'TRY');
+    assert.equal(headerCurrency('Price €'), 'EUR');
+    assert.equal(headerCurrency('FOB Fiyat'), null, 'FOB / EXW para birimi değildir');
+    assert.equal(headerCurrency('Birim Fiyat'), null);
+
+    const H = ['Ad', 'Fiyat (USD)', 'Döviz'];
+    const m = { Ad: 'name', 'Fiyat (USD)': 'unitPrice', Döviz: 'currency' };
+    assert.equal(readRow(['A', '5', 'TRY'], H, m, 'en', 'GBP').values.currency, 'TRY', 'para birimi sütunu önce gelir');
+    assert.equal(readRow(['A', '5 €', null], H, m, 'en', 'GBP').values.currency, 'EUR', 'sonra hücredeki işaret');
+    assert.equal(readRow(['A', '5', null], H, m, 'en', 'GBP').values.currency, 'USD', 'sonra fiyat başlığı');
+    const plain = { Ad: 'name', Fiyat: 'unitPrice' };
+    assert.equal(readRow(['A', '5'], ['Ad', 'Fiyat'], plain, 'en', 'GBP').values.currency, 'GBP', 'en son seçilen varsayılan');
+    assert.equal('currency' in readRow(['A', null], ['Ad', 'Fiyat'], plain, 'en', 'GBP').values, false, 'fiyatsız satırda mevcut para birimi değişmez');
   });
 });
 
@@ -286,6 +303,41 @@ describe('içe aktarma — uçtan uca', () => {
     assert.equal(p['SAL-1'].unitPrice, 1234.5);
     assert.equal(p['SAL-1'].currency, 'TRY');
     assert.equal(p['INJ-1'].name, '=HYPERLINK("http://kotu.example","tık")', 'metin olarak saklanır, çalıştırılmaz');
+  });
+
+  test('para birimi yok: başlıktan okunur; yoksa tek yol gösteren not; seçilen varsayılan tüm fiyatlı satırlara uygulanır', async () => {
+    const A = await company();
+    const fromHeader = (await A.upload(Buffer.from('Ürün Adı;Stok Kodu;Birim Fiyat (USD)\nHavlu;H-1;3,40\n'), 'baslik.csv')).data.import;
+    assert.equal(fromHeader.totals.invalid, 0, 'başlıktaki USD kullanılır');
+
+    // Para birimi sütunu olmayan 60 ürünlük CSV (+ fiyatsız bir satır)
+    const lines = Array.from({ length: 60 }, (_, i) => `Ürün ${i + 1};P-${i + 1};${i + 1},50;10`);
+    const csv = `Ürün Adı;Stok Kodu;Birim Fiyat;Stok\n${lines.join('\n')}\nFiyatsız;P-X;;5\n`;
+    const job = (await A.upload(Buffer.from(csv), 'urunler.csv')).data.import;
+    assert.equal(job.totals.invalid, 60);
+    assert.equal(job.defaultCurrency, null);
+    assert.equal(job.issues[0].line, null, 'dosya düzeyinde not listenin başında');
+    assert.match(job.issues[0].message, /^60 satırda fiyat var ama para birimi yok\. Aşağıdan tüm satırlar için para birimi seçin/);
+
+    const put = (body) => A.c(`${A.path}/imports/${job.id}/mapping`, { method: 'PUT', body });
+    assert.equal((await put({ mapping: job.mapping, defaultCurrency: 'EURO' })).status, 400, 'geçersiz kod');
+    const fixed = await put({ mapping: job.mapping, defaultCurrency: 'eur' });
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.data));
+    assert.equal(fixed.data.import.defaultCurrency, 'EUR');
+    assert.deepEqual(fixed.data.import.totals, { rows: 61, valid: 61, invalid: 0, create: 61, update: 0, unchanged: 0 });
+    assert.equal(fixed.data.import.issues.length, 0);
+
+    const kept = await put({ mapping: job.mapping });
+    assert.equal(kept.data.import.defaultCurrency, 'EUR', 'gönderilmezse önceki seçim korunur (ör. AI eşleme)');
+    const cleared = await put({ mapping: job.mapping, defaultCurrency: null });
+    assert.equal(cleared.data.import.totals.invalid, 60, 'seçim kaldırılınca yeniden hatalı');
+    await put({ mapping: job.mapping, defaultCurrency: 'EUR' });
+
+    assert.equal((await A.apply(job.id)).status, 200);
+    const p = bySku(await A.products());
+    assert.equal(p['P-1'].unitPrice, 1.5);
+    assert.equal(p['P-1'].currency, 'EUR');
+    assert.ok(!p['P-X'].currency, 'fiyatsız ürüne para birimi yazılmaz');
   });
 
   test('geri alma: oluşturulanlar silinir, güncellenenler eski haline döner; ikinci geri alma 409', async () => {

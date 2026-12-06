@@ -196,7 +196,7 @@ describe('satış temsilcisi OpenAI ile uçtan uca', () => {
         return ok({
           language: 'tr', intent: 'quote_request', replyNeeded: true, summary: 'Fiyat talebi',
           customer: { name: 'Mehmet', company: null, country: null, address: null },
-          items: [{ requestedText: '1000 adet banyo havlusu', productId, quantity: 1000, unit: 'adet', dimensions: null, packaging: null, packagingMatchesRegistered: null }],
+          items: [{ requestedText: '1000 adet banyo havlusu', productId, similarProductIds: [], quantity: 1000, unit: 'adet', dimensions: null, packaging: null, packagingMatchesRegistered: null }],
           asksDimensions: false, priceRequested: true, proformaRequested: false, incoterm: 'FOB', destination: null, deliveryAddress: null,
           paymentRequest: null, paymentMethod: null, deadline: { text: null, date: null }, urgencyStated: false, specialNotes: [], suspicious: false, confidence: 0.95,
         });

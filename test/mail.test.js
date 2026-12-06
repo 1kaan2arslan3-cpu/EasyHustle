@@ -303,12 +303,22 @@ describe('envantere bağlı AI satış kararları', () => {
     assert.equal(ev.items[0].checks.dimensions.ok, false);
   });
 
-  test('5+9) proforma isteği → PDF oluşturulur, saklanır, e-postaya eklenip gönderilir', async () => {
+  test('5+9) proforma isteği → PDF oluşturulur ve saklanır; otomatik modda bile yetkili onayı olmadan gönderilmez, onayla eklenip gönderilir', async () => {
     const n = sent.length;
     const r = await incoming(A, req({ proformaRequested: true, items: [item(P.towel, 2000)], destination: 'Mersin' }));
     assert.equal(r.result.decision, 'fulfillable');
     assert.match(r.result.proforma, /^PI-2026-\d{4}$/);
-    assert.equal(r.result.send.status, 'sent');
+    assert.equal(r.result.autoSend, false, 'proforma içeren yanıt kendiliğinden gönderilmez');
+    assert.equal(r.result.send, undefined);
+    assert.ok(r.result.flags.some((f) => f.code === 'proforma_needs_approval'));
+    assert.equal(sent.length, n);
+    const before = await threadOf(A, r.ingest.threadId);
+    assert.equal(draftOf(before).status, 'pending_approval');
+    assert.equal(before.proformas[0].status, 'draft');
+
+    const ap = await A.c(`${A.mail}/drafts/${draftOf(before).id}/approve`, { method: 'POST' });
+    assert.equal(ap.status, 200, JSON.stringify(ap.data));
+    assert.equal(ap.data.result.status, 'sent');
     assert.equal(sent.length, n + 1);
     const out = sent.at(-1);
     assert.equal(out.attachments.length, 1);

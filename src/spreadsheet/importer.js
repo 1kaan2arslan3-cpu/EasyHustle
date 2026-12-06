@@ -13,6 +13,7 @@ import { autoMap, mappingHash, validateMapping } from './mapping.js';
 import { detectNumberLocale, finalizeProduct, readRow } from './validate.js';
 
 export const MAX_ISSUES = 500;
+const MISSING_CURRENCY = 'Fiyat girildiyse para birimini seçin.'; // ProductSchema (company/schemas.js) mesajı
 export const PREVIEW_ROWS = 200;
 const TX = { timeout: 120_000, maxWait: 15_000 };
 
@@ -71,8 +72,9 @@ const nameKey = (s) => String(s ?? '').toLocaleLowerCase('tr').replace(/\s+/g, '
  * @param {{ headers: string[], rows: { line: number, cells: any[] }[] }} table
  * @param {Record<string, string|null>} mapping  doğrulanmış eşleme
  * @param {any[]} existingRows  firmanın mevcut ürünleri (Prisma satırları)
+ * @param {string|null} [defaultCurrency]  dosyada para birimi yoksa fiyatlı satırlara uygulanacak kod
  */
-export function buildPlan(table, mapping, existingRows) {
+export function buildPlan(table, mapping, existingRows, defaultCurrency = null) {
   const textCells = [];
   table.rows.forEach((r) => r.cells.forEach((c, i) => typeof c === 'string' && ['unitPrice', 'minOrderQty', 'stockQuantity', 'productionCapacity', 'leadTimeDays'].includes(mapping[table.headers[i]]) && textCells.push(c)));
   const locale = detectNumberLocale(textCells);
@@ -91,9 +93,10 @@ export function buildPlan(table, mapping, existingRows) {
   const issues = [];
   const totals = { rows: table.rows.length, valid: 0, invalid: 0, create: 0, update: 0, unchanged: 0 };
   const issue = (line, message, field = null) => issues.length < MAX_ISSUES && issues.push({ line, field, message });
+  let noCurrency = 0;
 
   for (const row of table.rows) {
-    const { values, errors } = readRow(row.cells, table.headers, mapping, locale);
+    const { values, errors } = readRow(row.cells, table.headers, mapping, locale, defaultCurrency);
     const rowErrors = [...errors];
     const key = values.sku ? skuKey(values.sku) : null;
     const nk = values.name ? nameKey(values.name) : null;
@@ -147,12 +150,17 @@ export function buildPlan(table, mapping, existingRows) {
     }
     if (rowErrors.length) {
       totals.invalid++;
+      if (rowErrors.includes(MISSING_CURRENCY)) noCurrency++;
       for (const m of rowErrors) issue(row.line, m);
       continue;
     }
     totals.valid++;
     totals[entry.action]++;
     plan.push(entry);
+  }
+  // Para birimi eksikliği genelde tüm dosyadadır: satır satır hatanın yanında tek, yol gösteren bir not (listenin başında)
+  if (noCurrency) {
+    issues.unshift({ line: null, field: 'currency', message: `${noCurrency} satırda fiyat var ama para birimi yok. Aşağıdan tüm satırlar için para birimi seçin, dosyaya "Para birimi" sütunu ekleyin (USD, EUR, TRY) ya da fiyat başlığına yazın, ör. "Birim Fiyat (USD)".` });
   }
   if (existingRows.length + totals.create > MAX_PRODUCTS) {
     issue(null, `Bu içe aktarmayla ürün sayısı ${existingRows.length + totals.create} olur; bir firma en fazla ${MAX_PRODUCTS} ürün kaydedebilir.`);
@@ -182,6 +190,7 @@ const jobOut = (j, { withPreview = false, offset = 0 } = {}) => {
           headers: data.table?.headers || [],
           samples: (data.table?.rows || []).slice(0, 3).map((r) => r.cells.map((c) => (c === null || c === undefined ? null : String(c instanceof Date ? c.toISOString().slice(0, 10) : c).slice(0, 60)))),
           mapping: j.mapping,
+          defaultCurrency: data.defaultCurrency || null,
           confidence: data.confidence || {},
           warnings: data.warnings || [],
           issues: j.issues || [],
@@ -244,16 +253,20 @@ export function createImporter({ db, now = () => new Date() }) {
     return jobOut({ ...job, rows: data }, { withPreview: true });
   }
 
-  /** Eşlemeyi değiştirip önizlemeyi yeniden hesaplar. */
-  async function remap(companyId, jobId, userId, mapping) {
+  /**
+   * Eşlemeyi (ve isteğe bağlı varsayılan para birimini) değiştirip önizlemeyi yeniden hesaplar.
+   * @param {string|null} [defaultCurrency]  undefined = önceki seçim korunur (ör. AI eşleme); null / '' = kaldırılır
+   */
+  async function remap(companyId, jobId, userId, mapping, defaultCurrency) {
     const job = await db.importJob.findFirst({ where: { id: jobId, companyId } });
     if (!job) return null;
     if (job.status !== 'preview') return { conflict: job.status };
     const table = job.rows?.table;
     const v = validateMapping(mapping, table.headers);
     if (!v.ok) return { invalid: v.errors };
-    const result = buildPlan(table, v.mapping, await loadProducts(companyId));
-    const data = { ...job.rows, plan: result.plan };
+    const currency = defaultCurrency === undefined ? (job.rows?.defaultCurrency ?? null) : defaultCurrency || null;
+    const result = buildPlan(table, v.mapping, await loadProducts(companyId), currency);
+    const data = { ...job.rows, plan: result.plan, defaultCurrency: currency };
     const updated = await db.importJob.update({ where: { id: job.id }, data: { mapping: v.mapping, mappingHash: mappingHash(v.mapping), totals: result.totals, issues: result.issues, rows: data } });
     await audit(db, { companyId, userId, action: 'import.remap', targetType: 'import', targetId: job.id, detail: { totals: result.totals } });
     return { job: jobOut(updated, { withPreview: true }) };

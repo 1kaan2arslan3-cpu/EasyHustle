@@ -1,6 +1,7 @@
 // Kural tabanlı "demo" analiz motoru.
-// API anahtarı yokken (veya GitHub Pages'te statik demo çalışırken) AI'ın yerine geçer.
-// Çıktı biçimi AI analiziyle birebir aynıdır, böylece arayüz iki modda da aynı çalışır.
+// AI yokken (veya GitHub Pages'te sunucusuz statik demo çalışırken) AI'ın yerine geçer.
+// Ürün listesi dışarıdan verilir: sunucuda firmanın kayıtlı ürünleri, statik demoda örnek katalog.
+//   catalog.products: { id, name, unit, keywords[] }  → eşleşen kalemin productCode değeri ürünün id'sidir.
 
 import { formatMoney, formatNumber } from './quote.js';
 
@@ -24,12 +25,27 @@ const TLD_TO_COUNTRY = {
 };
 const MONTHS = 'Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık';
 
+/** Kayıtlı ürün → kural tabanlı eşleme anahtar kelimeleri: SKU, tam ad ve addaki ardışık iki kelimelik öbekler. */
+export function productKeywords(p) {
+  const words = String(p.name || '').trim().split(/\s+/).filter(Boolean);
+  const pairs = words.slice(1).map((w, i) => `${words[i]} ${w}`).filter((k) => k.replace(/[^\p{L}]/gu, '').length >= 5);
+  return [...new Set([p.sku, p.name, ...pairs].filter((k) => k && String(k).trim().length >= 3))];
+}
+
+/** YALNIZCA sunucusuz statik demo (GitHub Pages): örnek katalog → firma ürünleriyle aynı biçim. Uygulama bunu kullanmaz. */
+export function demoCatalogProducts(catalog) {
+  return catalog.products.map((p) => ({
+    id: p.code, name: p.name, sku: p.code, unit: p.unit, unitPrice: p.unitPrice, currency: catalog.currency,
+    minOrderQty: p.moq, stockQuantity: null, productionCapacity: null, leadTimeDays: p.leadTimeDays, keywords: p.keywords,
+  }));
+}
+
 function parseQuantity(raw) {
   // "12.000" / "12,000" / "5000"
   return Number(raw.replace(/[.,](?=\d{3}\b)/g, ''));
 }
 
-function parseFrom(from) {
+export function parseFrom(from) {
   const m = (from || '').match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
   if (m) return { name: m[1].trim() || null, email: m[2].trim() };
   const email = (from || '').match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
@@ -76,7 +92,7 @@ function findItems(body, catalog) {
     const s = lower(seg);
     let best = null;
     for (const p of catalog.products) {
-      for (const kw of p.keywords) {
+      for (const kw of p.keywords || productKeywords(p)) {
         if (s.includes(lower(kw)) && (!best || kw.length > best.kw.length)) best = { product: p, kw };
       }
     }
@@ -84,18 +100,19 @@ function findItems(body, catalog) {
     if (best) {
       items.push({
         requestedText: seg.replace(/^[-•*]\s*/, ''),
-        productCode: best.product.code,
+        productCode: best.product.id,
         quantity: q ? parseQuantity(q[1]) : null,
         unit: best.product.unit,
         note: null,
       });
-    } else if (/havlu|nevresim|bornoz|towel/.test(s)) {
+    } else if (q) {
+      // Miktarı yazılmış ama kayıtlı ürünle eşleşmeyen satır: kalem olarak gösterilir, ürün seçilmez
       items.push({
         requestedText: seg.replace(/^[-•*]\s*/, ''),
         productCode: null,
-        quantity: q ? parseQuantity(q[1]) : null,
-        unit: q ? q[2].toLowerCase() : 'adet',
-        note: 'Katalogda net eşleşme bulunamadı (ebat/model belirtilmemiş olabilir).',
+        quantity: parseQuantity(q[1]),
+        unit: q[2].toLowerCase(),
+        note: 'Kayıtlı ürünlerle net eşleşme bulunamadı (ürün adı, kodu veya ölçüsü belirtilmemiş olabilir).',
       });
     }
   }
@@ -138,9 +155,9 @@ export function analyzeRequestDemo(request, catalog) {
   const items = findItems(body, catalog);
 
   const missingInfo = [];
-  if (!items.length) missingInfo.push('Talep edilen ürün katalogla eşleştirilemedi.');
+  if (!items.length) missingInfo.push('Talep edilen ürün kayıtlı ürünlerle eşleştirilemedi.');
   for (const it of items) {
-    const p = it.productCode && catalog.products.find((x) => x.code === it.productCode);
+    const p = it.productCode && catalog.products.find((x) => x.id === it.productCode);
     const label = p ? p.name : `"${it.requestedText}"`;
     if (!it.quantity) missingInfo.push(`${label} için miktar belirtilmemiş.`);
     if (!it.productCode) missingInfo.push(`${label} için ürün ebadı/modeli net değil.`);
@@ -159,7 +176,7 @@ export function analyzeRequestDemo(request, catalog) {
   const company = findCompany(fullText, sender.email);
   const productNames = items
     .map((it) => {
-      const p = it.productCode && catalog.products.find((x) => x.code === it.productCode);
+      const p = it.productCode && catalog.products.find((x) => x.id === it.productCode);
       const name = p ? p.name : it.requestedText;
       return it.quantity ? `${formatNumber(it.quantity)} ${it.unit} ${name}` : name;
     })
@@ -197,7 +214,7 @@ export function draftEmailTemplate({ request, analysis, quote, settings }) {
 
   const lines = quote.lines
     .map((l, i) =>
-      `${i + 1}) ${l.name} (${l.code})\n   ${formatNumber(l.quantity)} ${l.unit} × ${formatMoney(l.unitPrice, cur)} = ${formatMoney(l.total, cur)}`)
+      `${i + 1}) ${l.name}${l.sku ? ` (${l.sku})` : ''}\n   ${formatNumber(l.quantity)} ${l.unit} × ${formatMoney(l.unitPrice, cur)} = ${formatMoney(l.total, cur)}`)
     .join('\n');
 
   const totals = [
@@ -207,8 +224,8 @@ export function draftEmailTemplate({ request, analysis, quote, settings }) {
   ].filter(Boolean).join('\n');
 
   const terms = [
-    `• Teslim şekli: ${quote.incoterm}${analysis.destination ? ' ' + analysis.destination : quote.incoterm === 'FOB' ? ' İstanbul' : ''}`,
-    `• Ödeme koşulu: ${analysis.paymentTerms || settings.defaultPaymentTerms}`,
+    quote.incoterm ? `• Teslim şekli: ${quote.incoterm}${analysis.destination ? ' ' + analysis.destination : ''}` : null,
+    analysis.paymentTerms || settings.defaultPaymentTerms ? `• Ödeme koşulu: ${analysis.paymentTerms || settings.defaultPaymentTerms}` : null,
     quote.leadTimeDays ? `• Üretim/teslim süresi: sipariş onayından itibaren yaklaşık ${quote.leadTimeDays} gün` : null,
     `• Teklif geçerlilik süresi: ${settings.validityDays} gün`,
   ].filter(Boolean).join('\n');
@@ -235,7 +252,7 @@ export function draftEmailTemplate({ request, analysis, quote, settings }) {
   }
   body += `\nHer türlü sorunuz için bizimle iletişime geçebilirsiniz.\n\nSaygılarımızla,\n${settings.contactName}\n${settings.companyName}\n${[settings.email, settings.phone].filter(Boolean).join(' | ')}`;
 
-  const subject = `Fiyat Teklifi – ${analysis.customer?.company || request.subject || 'Talebiniz'} (${quote.incoterm})`;
+  const subject = `Fiyat Teklifi – ${analysis.customer?.company || request.subject || 'Talebiniz'}${quote.incoterm ? ` (${quote.incoterm})` : ''}`;
   return { subject, body, source: 'demo' };
 }
 

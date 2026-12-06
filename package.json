@@ -18,7 +18,8 @@
     "db:studio": "prisma studio",
     "db:import-legacy": "node scripts/import-legacy-db.js",
     "check:secrets": "node scripts/check-secrets.js --history",
-    "workbench": "node scripts/ai-workbench.js"
+    "workbench": "node scripts/ai-workbench.js",
+    "eval:ai": "node scripts/eval-ai.js"
   },
   "license": "MIT",
   "dependencies": {

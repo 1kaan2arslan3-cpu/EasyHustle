@@ -9,7 +9,7 @@
 //   - AI yapılandırılmamışsa e-postalar "Yeni talep" olarak bekler; uydurma / demo yanıt üretilmez.
 import { randomUUID } from 'node:crypto';
 import { buildCompanyAiContext } from '../company/service.js';
-import { evaluateRequest } from './evaluate.js';
+import { assessRequest } from './evaluate.js';
 import { reviewReply } from './guardrails.js';
 import { automationOf } from './mailbox.js';
 import { buildProformaData, createProforma, proformaReadiness } from './proforma.js';
@@ -44,6 +44,7 @@ export function normalizeRequest(r) {
       .map((i) => ({
         requestedText: str(i.requestedText, 300) || '',
         productId: str(i.productId, 100),
+        similarProductIds: arr(i.similarProductIds).map((s) => str(s, 100)).filter(Boolean).slice(0, 3),
         quantity: numOrNull(i.quantity),
         unit: str(i.unit, 30),
         dimensions: str(i.dimensions, 200),
@@ -136,12 +137,8 @@ export function createMailService({ db, agent, transport, cipher = null, log = c
 
       // (1) Talebi çıkar (AI karar vermez)
       const request = normalizeRequest(await agent.extract({ context, history, email: msg }));
-      // Kayıtlı olmayan ürün kimliklerini at (başka firmanın / uydurma kimlik eşleşemez)
-      const ids = new Set(context.products.map((p) => p.id));
-      for (const it of request.items) if (it.productId && !ids.has(it.productId)) it.productId = null;
-
-      // (2) Envanter kontrolü ve karar (backend)
-      const evaluation = evaluateRequest({ request, context, email: msg, now: now() });
+      // (2) Firma ürün süzgeci + envanter kontrolü ve karar (backend; ana ekranla ortak: assessRequest)
+      const evaluation = assessRequest({ request, context, email: msg, now: now() });
       const threadData = {
         request,
         evaluation,
@@ -229,6 +226,8 @@ export function createMailService({ db, agent, transport, cipher = null, log = c
       if (evaluation.decision === 'not_fulfillable') flags.push({ code: 'not_fulfillable', message: `Talep envantere uygun değil: ${[...evaluation.blocking, ...evaluation.companyReview].join('; ')}.` });
       else if (evaluation.decision === 'partial' && !evaluation.onlyMissingInfo) flags.push({ code: 'company_review', message: `Yetkili değerlendirmesi gerekli: ${evaluation.companyReview.join('; ') || 'eksik veya bilinmeyen kayıt'}.` });
       if (proforma && reply.body && !/proforma|PI-\d{4}/i.test(reply.body)) flags.push({ code: 'proforma_not_mentioned', message: 'Proforma eklendi ama yanıtta belirtilmemiş.' });
+      // Proforma yalnızca müşteri açıkça istediğinde oluşur; içeren yanıt otomasyon "otomatik" olsa bile kendiliğinden gönderilmez
+      if (proforma) flags.push({ code: 'proforma_needs_approval', message: `Proforma ${proforma.number} hazırlandı; müşteriye gönderilmesi için yetkili onayı gerekir.` });
       // manualReviewOnly sağlayıcı: otomasyon "otomatik" olsa bile otomatik gönderilmez
       const autoSend = !agent.manualReviewOnly && automation.mode === 'auto' && flags.length === 0 && (evaluation.decision === 'fulfillable' || evaluation.onlyMissingInfo);
       const mailbox = await db.companyMailbox.findUnique({ where: { companyId: msg.companyId }, select: { emailAddress: true, displayName: true } });

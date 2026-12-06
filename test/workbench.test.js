@@ -100,7 +100,7 @@ const extraction = (over = {}) => ({
   replyNeeded: true,
   summary: 'Müşteri 2000 adet banyo havlusu için FOB proforma istiyor.',
   customer: { name: 'Mehmet Aliyev', company: 'Bakü Home MMC', country: 'Azerbaycan', address: 'Nizami küç. 10, Bakı' },
-  items: [{ requestedText: '2000 adet banyo havlusu 70x140', productId: P.towel, quantity: 2000, unit: 'adet', dimensions: null, packaging: null, packagingMatchesRegistered: null }],
+  items: [{ requestedText: '2000 adet banyo havlusu 70x140', productId: P.towel, similarProductIds: [], quantity: 2000, unit: 'adet', dimensions: null, packaging: null, packagingMatchesRegistered: null }],
   asksDimensions: false,
   priceRequested: true,
   proformaRequested: true,
@@ -131,7 +131,7 @@ const jobsOf = (messageId) => db.aiJob.findMany({ where: { messageId }, orderBy:
 describe('Claude Workbench kuyruğu', () => {
   let flow; // ilk testin e-postası (yeniden işle testi kullanır)
 
-  test('uçtan uca: talep → (kuyruk) → karar + proforma → (kuyruk) → yanıt; otomatik modda uygun yanıt proformayla gönderilir', async () => {
+  test('uçtan uca: talep → (kuyruk) → karar + proforma → (kuyruk) → yanıt; proformalı yanıt yetkili onayıyla gönderilir', async () => {
     const subject = 'Havlu-Proforma-ZX81';
     const r = await incoming(subject);
     flow = r;
@@ -195,9 +195,11 @@ describe('Claude Workbench kuyruğu', () => {
       true,
     );
     const done = await mail.processInbound(msg.id);
-    assert.deepEqual(done.flags, [], 'arayüzde Workbench uyarısı gösterilmez');
-    assert.equal(done.autoSend, true, 'otomatik mod + envantere uygun + kontroller temiz → otomatik gönderim');
-    assert.equal(done.send.status, 'sent');
+    assert.deepEqual(done.flags.map((f) => f.code), ['proforma_needs_approval'], 'yalnızca proforma onayı; arayüzde Workbench uyarısı gösterilmez');
+    assert.equal(done.autoSend, false, 'proforma içeren yanıt otomatik modda bile kendiliğinden gönderilmez');
+    assert.equal(sent.length, 0);
+    const ap = await co.c(`${co.mail}/drafts/${done.draftId}/approve`, { method: 'POST' });
+    assert.equal(ap.data.result.status, 'sent', 'yetkili onayıyla gönderilir');
     const draft = await db.emailMessage.findUnique({ where: { id: done.draftId } });
     assert.equal(draft.status, 'sent');
     assert.equal(draft.proformaId, (await proformas())[0].id, 'bekleyen proforma taslağa bağlanır');

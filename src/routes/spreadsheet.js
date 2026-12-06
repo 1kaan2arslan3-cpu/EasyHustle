@@ -98,8 +98,15 @@ export function spreadsheetRouter({ db, importer, uploadLimit = 30, ai = null, a
   });
 
   c.put('/:id/mapping', manager, async (req, res) => {
-    const { mapping } = validate(z.object({ mapping: z.record(z.string().max(300), z.string().max(40).nullable()) }), req.body);
-    const out = await importer.remap(req.company.id, req.params.id, req.user.id, mapping);
+    const { mapping, defaultCurrency } = validate(
+      z.object({
+        mapping: z.record(z.string().max(300), z.string().max(40).nullable()),
+        // Dosyada para birimi yoksa fiyatlı satırlara uygulanır; boş / null = kaldır, gönderilmezse önceki seçim korunur
+        defaultCurrency: z.string().trim().toUpperCase().regex(/^([A-Z]{3})?$/, 'Para birimi 3 harfli kod olmalı (ör. USD, EUR, TRY).').nullable().optional(),
+      }),
+      req.body,
+    );
+    const out = await importer.remap(req.company.id, req.params.id, req.user.id, mapping, defaultCurrency);
     if (!out) throw notFound();
     if (out.conflict) throw conflict(out.conflict);
     if (out.invalid) throw new HttpError(400, out.invalid.join(' '), 'INVALID_MAPPING');

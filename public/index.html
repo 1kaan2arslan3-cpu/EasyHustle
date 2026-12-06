@@ -5,24 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EasyHustle</title>
   <meta name="description" content="AI destekli ihracat teklif ve e-posta yönetim sistemi">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231d4ed8'/><path d='M8 21l8-11 8 11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230B5563'/><path d='M8 21l8-11 8 11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+  <div class="app-shell">
+  <!-- Ana menü: geniş ekranda solda sabit, dar ekranda üstte. Düğme id'leri JS tarafından kullanılır. -->
   <header class="topbar">
     <div class="brand">
-      <span class="logo" aria-hidden="true">▲</span>
+      <span class="logo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 32 32"><path d="M8 21l8-11 8 11" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <div>
         <h1>EasyHustle</h1>
         <p class="tagline">Gelen talepten gönderime hazır teklife</p>
       </div>
     </div>
+    <nav class="topbar-nav" aria-label="Ana menü">
+      <button id="trackerBtn" class="btn ghost nav-btn hidden" type="button"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14v9H3zM3 6l7 5 7-5"/></svg><span class="nav-label">Yanıtlananlar</span> <span class="tab-count" id="trackerCount"></span></button>
+      <button id="excelBtn" class="btn ghost nav-btn hidden" type="button"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 3.5h13v13h-13zM3.5 8h13M3.5 12.5h13M8.5 8v8.5"/></svg><span class="nav-label">Excel ve raporlar</span></button>
+      <button id="settingsBtn" class="btn ghost nav-btn" type="button"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 17V4.5h8V17M12 8.5h4V17M2.5 17h15M6.5 7.5h3M6.5 10.5h3M6.5 13.5h3"/></svg><span class="nav-label">Firma bilgileri</span></button>
+    </nav>
     <div class="topbar-actions">
       <span id="modeBadge" class="badge">Bağlanıyor…</span>
       <span id="userChip" class="badge user-chip hidden"></span>
-      <button id="trackerBtn" class="btn ghost hidden" type="button">Yanıtlananlar <span class="tab-count" id="trackerCount"></span></button>
-      <button id="excelBtn" class="btn ghost hidden" type="button">Excel</button>
-      <button id="settingsBtn" class="btn ghost" type="button">Firma bilgileri</button>
       <button id="logoutBtn" class="btn ghost hidden" type="button">Çıkış yap</button>
     </div>
   </header>
@@ -241,7 +245,7 @@
         <div class="table-wrap">
           <table class="table quote-table">
             <thead>
-              <tr><th>Ürün</th><th class="num">Miktar</th><th class="num">Liste</th><th class="num">Kademe ind.</th><th class="num">Birim fiyat</th><th class="num">Tutar</th><th></th></tr>
+              <tr><th>Ürün</th><th class="num">Miktar</th><th class="num">Kayıtlı fiyat</th><th class="num">Birim fiyat</th><th class="num">Tutar</th><th></th></tr>
             </thead>
             <tbody id="quoteBody"></tbody>
             <tfoot id="quoteFoot"></tfoot>
@@ -281,6 +285,7 @@
       </section>
     </main>
   </div>
+  </div><!-- /app-shell -->
 
   <!-- Firma bilgileri (hesapla giriş yapılmışken): bölümlere ayrılmış yönetim alanı -->
   <dialog id="companyDialog" class="company-dialog" aria-labelledby="companyTitle">
@@ -585,6 +590,18 @@
               <legend>Sütun eşleme</legend>
               <p class="muted small-text">Her sütunun hangi ürün alanına karşılık geldiğini kontrol edin. Ürünler önce SKU, SKU yoksa ürün adıyla eşleştirilir.</p>
               <div class="table-wrap"><table class="table mapping-table"><thead><tr><th>Dosyadaki sütun</th><th>Örnek</th><th>EasyHustle alanı</th></tr></thead><tbody id="mappingBody"></tbody></table></div>
+              <div class="grid-4 align-end manage-only">
+                <label>Para birimi (dosyada yoksa)
+                  <select id="importCurrency" aria-describedby="importCurrencyHint">
+                    <option value="">— dosyadan oku —</option>
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="TRY">TRY</option>
+                    <option value="GBP">GBP</option>
+                  </select>
+                </label>
+              </div>
+              <p class="muted small-text manage-only" id="importCurrencyHint">Fiyatı olup para birimi belirtilmeyen satırlara uygulanır. Dosyadaki para birimi sütunu, fiyattaki işaret ($, €, TL) veya fiyat başlığı ("Birim Fiyat (USD)") her zaman önceliklidir.</p>
               <div class="actions manage-only">
                 <button type="button" class="btn" id="mappingSaveBtn" data-loading="Hesaplanıyor…">Eşlemeyle yeniden önizle</button>
                 <button type="button" class="btn ghost" id="mappingAiBtn" data-loading="AI eşliyor…">✦ AI ile eşle</button>

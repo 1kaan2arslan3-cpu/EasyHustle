@@ -13,7 +13,7 @@ Gelen müşteri taleplerini analiz eder, ürün kataloğuyla eşleştirir, fiyat
 3. **Teklif taslağı** – Kalemler katalogdan fiyatlanır (kademe indirimi + Incoterm farkı). Miktar, ürün, birim fiyat ve ek indirim düzenlenebilir.
 4. **E-posta** – Teklif e-postası oluşturulur; kopyalanabilir, e-posta istemcisinde açılabilir ve kaydedilebilir.
 
-> **Fiyatları AI belirlemez.** Model yalnızca talebi yorumlar ve metni yazar; tüm rakamlar `public/js/quote.js` içinde katalogdan hesaplanır.
+> **Fiyatları AI belirlemez.** Model yalnızca talebi yorumlar ve metni yazar. Ürün, fiyat, stok, MOQ ve termin firmanın **kayıtlı ürünlerinden** (Firma bilgileri → Ürünler) gelir; uygunluk kararı e-posta otomasyonuyla ortak backend değerlendirmesinde (`src/mail/evaluate.js`) verilir. Teklif tutarları `public/js/quote.js` içinde kayıtlı fiyatlardan hesaplanır.
 
 ## Çalışma modları
 
@@ -122,6 +122,7 @@ Tarayıcıda: http://localhost:3000
 | `npm start` | Migration'ları uygular, sunucuyu `.env`'deki `NODE_ENV` ile başlatır (varsayılan development) |
 | `npm run start:prod` | Migration'ları uygular, canlı ortam: `NODE_ENV=production` (güvenli çerez, HTTPS yükseltme, `APP_URL` zorunlu) |
 | `npm test` | Tüm testler (`node --test`) |
+| `npm run eval:ai` | AI kalite ölçümü: `eval/ai-cases.json`'daki örnek e-postalarla (TR/EN/DE/RU) talep okuma ve kararı ölçer. **Gerçek, ücretli API çağrısı yapar**; talimat veya model değişince elle çalıştırın. Tek örnek: `npm run eval:ai -- en-proforma` |
 | `npm run health` | Çalışan sunucunun sağlık kontrolü (`/api/health`) |
 
 `.env` dosyası Node'un yerleşik `process.loadEnvFile()` fonksiyonuyla proje klasöründen yüklenir; ortamda zaten tanımlı değişkenler ezilmez (barındırma servisinde değişkenleri panelden tanımlayın, `.env` yüklemeyin). Değerler `src/config.js` içinde doğrulanır; hatalı bir değer varsa sunucu açıklayıcı bir mesajla başlamaz.
@@ -171,10 +172,10 @@ src/routes/data.js           /api/settings, /api/quotes, /api/email/send
 public/index.html            Arayüz
 public/css/styles.css
 public/js/app.js             Arayüz mantığı
-public/js/quote.js           Teklif hesaplama (ortak)
-public/js/demo-analyzer.js   Kural tabanlı analiz + e-posta şablonu (ortak)
-public/data/catalog.json     Ürün kataloğu, fiyatlar, indirimler, Incoterm farkları
-public/data/sample-requests.json  Örnek müşteri talepleri
+public/js/quote.js           Teklif hesaplama (kayıtlı fiyatlar; ek indirim / elle fiyat yalnızca kullanıcı kararı)
+public/js/demo-analyzer.js   Kural tabanlı analiz + e-posta şablonu (AI yokken; ürün listesi dışarıdan verilir)
+public/data/catalog.json     YALNIZCA sunucusuz statik demo (GitHub Pages) için örnek katalog — uygulama kullanmaz
+public/data/sample-requests.json  Statik demo için örnek müşteri talepleri
 test/                        Testler (node --test): veritabanı, API, teklif motoru — her çalıştırmada
                              migration'larla geçici bir SQLite veritabanı oluşturulur
 ```
@@ -204,7 +205,8 @@ AI çağrısı başarısız olursa sunucu otomatik olarak kural tabanlı sonuca 
 
 ## Kendi firmanıza uyarlama
 
-- Ürünler, fiyatlar, MOQ, termin, kademe indirimleri ve Incoterm farkları: `public/data/catalog.json`
+- Ürünler, fiyatlar, stok, MOQ ve termin: arayüzde **Firma bilgileri → Ürünler** (veya Excel ile içe aktarma)
+- AI'ın üslup / hitap / imza talimatları: **Firma bilgileri → Satış koşulları → Özel ticari talimatlar** (doğruluk ve güvenlik kurallarını aşamaz)
 - Firma adı, imza, teklif geçerliliği, varsayılan ödeme koşulu: arayüzde **Firma ayarları** (sunucu modunda hesapta, statik demoda tarayıcıda saklanır)
 
 ## Yol haritası

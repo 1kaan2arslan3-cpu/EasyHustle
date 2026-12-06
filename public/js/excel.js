@@ -50,9 +50,11 @@ function setBusy(btn, busy) {
   if (busy) {
     btn.dataset.idleLabel ??= btn.textContent;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.textContent = btn.dataset.loading || btn.textContent;
   } else {
     btn.disabled = false;
+    btn.removeAttribute('aria-busy');
     if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
   }
 }
@@ -81,7 +83,7 @@ export function createExcelPanel({ api, toast }) {
     $('templateLink').href = url('templates/products');
     if (!dlg.open) dlg.showModal();
     switchTab(tab);
-    await Promise.all([loadFields(), loadHistory(), loadReports()]).catch((e) => toast(e.message));
+    await Promise.all([loadFields(), loadHistory(), loadReports()]).catch((e) => toast(e.message, undefined, 'error'));
   }
 
   function switchTab(tab) {
@@ -91,8 +93,8 @@ export function createExcelPanel({ api, toast }) {
       b.tabIndex = on ? 0 : -1;
       show($(`xpanel-${b.dataset.xtab}`), on);
     }
-    if (tab === 'orders') loadOrders().catch((e) => toast(e.message));
-    if (tab === 'onedrive') loadMicrosoft().catch((e) => toast(e.message));
+    if (tab === 'orders') loadOrders().catch((e) => toast(e.message, undefined, 'error'));
+    if (tab === 'onedrive') loadMicrosoft().catch((e) => toast(e.message, undefined, 'error'));
   }
 
   async function loadFields() {
@@ -162,7 +164,8 @@ export function createExcelPanel({ api, toast }) {
         return `<tr><td>${esc(h)}${src}</td><td class="sample">${esc(sample)}</td><td><select data-map-col="${i}" ${editable ? '' : 'disabled'} aria-label="${esc(h)} sütununun alanı">${options(st.mapping[h])}</select></td></tr>`;
       })
       .join('');
-    for (const b of [$('mappingSaveBtn'), $('mappingAiBtn')]) b.disabled = !editable;
+    for (const b of [$('mappingSaveBtn'), $('mappingAiBtn'), $('importCurrency')]) b.disabled = !editable;
+    $('importCurrency').value = j.defaultCurrency || '';
     $('mappingNote').textContent = '';
 
     // Hatalar
@@ -217,7 +220,7 @@ export function createExcelPanel({ api, toast }) {
     const btn = $('mappingSaveBtn');
     setBusy(btn, true);
     try {
-      const { import: j } = await api(`${base()}/imports/${st.job.id}/mapping`, { method: 'PUT', body: { mapping: readMapping() } });
+      const { import: j } = await api(`${base()}/imports/${st.job.id}/mapping`, { method: 'PUT', body: { mapping: readMapping(), defaultCurrency: $('importCurrency').value || null } });
       setJob(j);
     } catch (err) {
       $('mappingNote').textContent = err.message;
@@ -297,7 +300,7 @@ export function createExcelPanel({ api, toast }) {
       toast('İçe aktarma geri alındı');
     } catch (err) {
       const details = err.fields ? `\n\n${Object.values(err.fields).slice(0, 5).join('\n')}` : '';
-      toast(`${err.message}${details}`, 6000);
+      toast(`${err.message}${details}`, 6000, 'error');
     }
     await loadHistory();
   }
@@ -455,7 +458,7 @@ export function createExcelPanel({ api, toast }) {
       await api(`${base()}/orders/${id}/cancel`, { method: 'POST', body: {} });
       await loadOrders();
     } catch (err) {
-      toast(err.message);
+      toast(err.message, undefined, 'error');
     }
   }
 
@@ -632,10 +635,11 @@ export function createExcelPanel({ api, toast }) {
     });
     $('importFile').addEventListener('change', (e) => upload(e.target.files[0]));
     $('mappingSaveBtn').addEventListener('click', saveMapping);
+    $('importCurrency').addEventListener('change', saveMapping); // seçim hemen önizlemeye yansır
     $('mappingAiBtn').addEventListener('click', aiMapping);
     $('importApplyBtn').addEventListener('click', applyImport);
     $('importDiscardBtn').addEventListener('click', discardImport);
-    $('previewMoreBtn').addEventListener('click', () => morePreview().catch((e) => toast(e.message)));
+    $('previewMoreBtn').addEventListener('click', () => morePreview().catch((e) => toast(e.message, undefined, 'error')));
     $('importHistory').addEventListener('click', async (e) => {
       const rb = e.target.closest('[data-rollback]');
       if (rb) return rollback(rb.dataset.rollback);

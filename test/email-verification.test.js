@@ -234,6 +234,34 @@ describe('doğrulama ucu', () => {
     const resetToken = resend.last().body.text.match(/#reset=([\w-]+)/)[1];
     assert.equal((await c('/api/auth/verify-email', { method: 'POST', body: { token: resetToken } })).data.code, 'INVALID_TOKEN');
   });
+
+  test('şifre sıfırlama e-postası hesap başına saatte en fazla 5 kez gönderilir; fazlası aynı yanıtla sessizce atlanır', async () => {
+    const { c, address } = await registerUser();
+    const resets = () => resend.requests.filter((q) => JSON.stringify(q.body?.to).includes(address) && /#reset=/.test(q.body.text)).length;
+    for (let i = 0; i < 7; i++) {
+      const r = await c('/api/auth/forgot-password', { method: 'POST', body: { email: address } });
+      assert.deepEqual([r.status, r.data], [200, { ok: true }]);
+    }
+    assert.equal(resets(), 5);
+  });
+
+  test('şifre sıfırlama: doğrulama token\'ı, eski bağlantı ve süresi dolmuş bağlantı reddedilir', async () => {
+    const { r, address } = await registerUser();
+    const verifyToken = tokenFromLastEmail();
+    const reset = (token) => client()('/api/auth/reset-password', { method: 'POST', body: { token, password: 'yepyeni-sifre-9' } });
+    const resetToken = () => resend.last().body.text.match(/#reset=([\w-]+)/)[1];
+
+    assert.equal((await reset(verifyToken)).data.code, 'INVALID_TOKEN', 'doğrulama token\'ı şifre sıfırlayamaz');
+
+    await client()('/api/auth/forgot-password', { method: 'POST', body: { email: address } });
+    const first = resetToken();
+    await client()('/api/auth/forgot-password', { method: 'POST', body: { email: address } });
+    const second = resetToken();
+    assert.equal((await reset(first)).data.code, 'INVALID_TOKEN', 'yeni istek eski bağlantıyı geçersiz kılar');
+
+    await db.emailToken.updateMany({ where: { userId: r.data.user.id, type: 'reset' }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    assert.equal((await reset(second)).data.code, 'INVALID_TOKEN', 'süresi dolmuş bağlantı reddedilir');
+  });
 });
 
 describe('doğrulama e-postasını tekrar gönderme', () => {

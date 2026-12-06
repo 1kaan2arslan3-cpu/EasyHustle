@@ -176,7 +176,7 @@ Ana e-posta servisi Resend'dir: `RESEND_API_KEY` tanımlıysa Brevo **hiç kulla
 
 1. `npm run dev` ile başlatın, http://localhost:3000 adresini açın.
 2. **Kayıt olun** → ad soyad, e-posta (gerçek olması gerekmez, ör. `demo@example.test`), güçlü bir şifre.
-3. Pencere "**Geliştirme modu:** … doğrulama bağlantısı sunucu konsoluna yazıldı" der; sayfada sarı "e-posta adresiniz doğrulanmadı" uyarısı görünür.
+3. Pencere "… e-posta servisi tanımlı olmadığı için … doğrulama e-postası **gönderilmedi**. (Geliştirme ortamında bağlantı sunucu konsoluna yazılır.)" der; sayfada sarı "e-posta adresiniz doğrulanmadı" uyarısı görünür.
 4. Sunucu konsolunda şu bloğu bulun:
    ```
    [e-posta · geliştirme modu, GÖNDERİLMEDİ]

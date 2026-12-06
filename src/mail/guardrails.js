@@ -122,9 +122,9 @@ export function reviewReply({ result, context, inbound, minConfidence = 0.8 }) {
     if (!knownNums.has(Number(m[1]))) add('unverified_lead_time', `Yanıttaki süre ("${m[0].trim()}") firmanın kayıtlı üretim/tedarik süreleriyle doğrulanamadı.`);
   }
 
-  // İndirim
-  const discountAllowed = DISCOUNT.test(fold(context.instructions || ''));
-  if ((result.mentionsDiscount || DISCOUNT.test(fbody)) && !discountAllowed) add('discount', 'Yanıtta indirim geçiyor; firma onayı gerekir.');
+  // İndirim: AI kendiliğinden indirim vermez; indirim geçen her yanıt yetkili onayına gider.
+  // Firma talimatı indirimden söz etse bile otomatik gönderilmez (talimat yanıtın üslubunu belirler, onayı kaldırmaz).
+  if (result.mentionsDiscount || DISCOUNT.test(fbody)) add('discount', 'Yanıtta indirim geçiyor; yetkili onayı gerekir.');
 
   // Hassas konular ve şüpheli içerik
   if (SENSITIVE_INTENTS.has(result.intent) || SENSITIVE_INBOUND.test(inboundText)) add('sensitive_topic', 'Hassas konu (şikâyet, hukuki, sözleşme, ödeme veya iade).');

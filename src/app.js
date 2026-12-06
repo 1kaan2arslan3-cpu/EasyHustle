@@ -8,7 +8,6 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -40,7 +39,6 @@ import { healthRouter } from './routes/health.js';
 import { createVerificationService } from './verification.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const catalog = JSON.parse(readFileSync(path.join(publicDir, 'data', 'catalog.json'), 'utf8'));
 
 /**
  * @param {object} deps
@@ -123,7 +121,6 @@ export function createApp({ db, email, config, limits = {}, mailDeps = {}, sprea
 
   api.use(healthRouter({ db, env: config.env })); // oturum gerektirmez, veritabanına yalnızca SELECT 1
   api.use(loadUser(db, cookie.name));
-  api.use(aiRouter({ catalog, email, verification, aiLimiter }));
   api.use('/auth', authRouter({ db, email, verification, limiter: limiter(limits.auth ?? 20), resendLimiter, loginAccountLimiter, cookie }));
   const cipher = config.dataEncryptionKey ? createDataCipher(config.dataEncryptionKey) : null;
 
@@ -132,6 +129,9 @@ export function createApp({ db, email, config, limits = {}, mailDeps = {}, sprea
   // ANTHROPIC_API_KEY → Claude; hiçbiri yoksa e-postalar işlenmeden bekler (uydurma yanıt üretilmez). Seçim: src/ai/select.js
   const allowSimulation = Boolean(mailDeps.allowSimulation); // yalnızca otomatik testler
   const agent = mailDeps.agent !== undefined ? mailDeps.agent : selectSalesAgent({ config, db, cipher });
+  // Ana ekran ("Talebi analiz et") aynı satış temsilcisini kullanır; Workbench (kuyruk) modunda anlık AI yok → kural tabanlı
+  const liveAgent = mailDeps.agent !== undefined ? mailDeps.agent : isAiConfigured() ? agent : null;
+  api.use(aiRouter({ db, agent: liveAgent, email, verification, aiLimiter, now: mailDeps.now }));
   const gmail =
     mailDeps.gmail ??
     createGmailClient({ clientId: config.google.clientId, clientSecret: config.google.clientSecret, redirectUri: config.google.redirectUri });

@@ -25,6 +25,7 @@ import { burnPasswordCheck, hashPassword, verifyPassword } from '../password.js'
 import { weakPasswordReason } from '../password-policy.js';
 
 const RESET_TTL_MIN = 60; // 1 saat
+const RESET_MAX_PER_HOUR = 5;
 
 // ---- Doğrulama şemaları ----------------------------------------------------------
 
@@ -172,7 +173,9 @@ export function authRouter({ db, email, verification, limiter, resendLimiter, lo
   r.post('/forgot-password', limiter, async (req, res) => {
     const { email: address } = validate(ForgotSchema, req.body);
     const user = await findUserByEmail(db, address);
-    if (user) {
+    // E-posta bombardımanına karşı: hesap başına saatte en fazla RESET_MAX_PER_HOUR e-posta; fazlası sessizce atlanır (son bağlantı geçerli kalır)
+    const recent = user ? await db.emailToken.count({ where: { userId: user.id, type: 'reset', createdAt: { gt: new Date(Date.now() - 36e5) } } }) : 0;
+    if (user && recent < RESET_MAX_PER_HOUR) {
       const { token } = await createEmailToken(db, user.id, 'reset', RESET_TTL_MIN);
       try {
         await email.sendPasswordReset({ to: user.email, username: user.username, token, expiresInMinutes: RESET_TTL_MIN });

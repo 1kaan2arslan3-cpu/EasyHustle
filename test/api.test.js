@@ -174,7 +174,9 @@ test('kayıt, giriş, çıkış akışı', async () => {
 
   const analysis = await c2('/api/analyze', { method: 'POST', body: { from: '', subject: '', body: '5000 adet 70x140 banyo havlusu, CIF Bakü' } });
   assert.equal(analysis.status, 200);
-  assert.equal(analysis.data.items[0].productCode, 'HVL-002');
+  // Analiz firmanın kayıtlı ürünleriyle yapılır (demo kataloğu yok): bu firmada ürün yok → eşleşme yok
+  assert.deepEqual(analysis.data.products, []);
+  assert.equal(analysis.data.items[0].productCode, null);
 });
 
 test('firma ayarları kaydedilir ve okunur', async () => {

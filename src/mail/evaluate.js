@@ -54,6 +54,93 @@ export function verifyDeadline(deadline, emailText) {
 }
 
 /**
+ * Ortak satış değerlendirmesi — e-posta otomasyonu ve ana ekran ("Talebi analiz et") aynı yoldan geçer:
+ * talepteki ürün kimlikleri yalnızca BU firmanın kayıtlı ürünleriyle sınırlanır (başka firmanın / uydurma kimlik
+ * eşleşemez), ardından envanter kararı backend'de verilir.
+ * @param {{ request: any, context: any, email: { textBody: string, subject: string }, now?: Date }} input
+ */
+export function assessRequest({ request, context, email, now = new Date() }) {
+  const ids = new Set(context.products.map((p) => p.id));
+  for (const it of request.items || []) {
+    if (it.productId && !ids.has(it.productId)) it.productId = null;
+    // AI eşleştiremediyse sistem kesin eşleşmeyi kendisi bulur: SKU kalemde geçiyor ya da ad birebir aynı (tekil olmalı)
+    if (!it.productId) it.productId = exactProductMatch(context.products, it.requestedText)?.id ?? null;
+  }
+  return evaluateRequest({ request, context, email, now });
+}
+
+const words = (s) => fold(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 || (w.length === 2 && /\d/.test(w)));
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const hasToken = (text, token) => new RegExp(`(^|[^a-z0-9])${escapeRe(token)}($|[^a-z0-9])`).test(text);
+
+/** Kalem metninde SKU'su geçen ya da adı birebir aynı olan TEK ürün; birden fazla aday varsa null (tahmin yok). */
+export function exactProductMatch(products, requestedText) {
+  const t = fold(requestedText).trim();
+  if (!t) return null;
+  const hits = products.filter((p) => {
+    const sku = fold(p.sku).trim();
+    return (sku.length >= 3 && hasToken(t, sku)) || fold(p.name).trim() === t;
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * Metne göre ürün sıralaması: SKU geçiyorsa > ad aynen geçiyorsa > ortak ad/kategori kelimeleri. Yalnızca ön eleme ve
+ * alternatif önerisi içindir; ticari karar her zaman evaluateRequest'te kayıtlı veriyle verilir.
+ * @returns {{ p: any, score: number }[]} skora göre azalan (eşitlikte orijinal sıra)
+ */
+export function rankProducts(products, text) {
+  const t = fold(text);
+  const tw = new Set(words(text));
+  return products
+    .map((p, i) => {
+      const sku = fold(p.sku).trim();
+      const name = fold(p.name).trim();
+      let score = 0;
+      if (sku.length >= 3 && hasToken(t, sku)) score += 100;
+      if (name.length >= 3 && t.includes(name)) score += 50;
+      for (const w of new Set(words(p.name))) if (tw.has(w)) score += 3;
+      for (const w of new Set(words(p.category))) if (tw.has(w)) score += 1;
+      return { p, score, i };
+    })
+    .sort((a, b) => b.score - a.score || a.i - b.i);
+}
+
+const MAX_ALTERNATIVES = 3;
+const availableOf = (p) => (p.stockQuantity == null && p.productionCapacity == null ? null : (p.stockQuantity ?? 0) + (p.productionCapacity ?? 0));
+const altOut = (p) =>
+  Object.fromEntries(
+    Object.entries({
+      productId: p.id,
+      name: p.name,
+      sku: p.sku ?? null,
+      unit: p.unit ?? null,
+      unitPrice: p.unitPrice ?? null,
+      currency: p.currency ?? null,
+      minOrderQty: p.minOrderQty ?? null,
+      available: availableOf(p),
+      leadTimeDays: p.leadTimeDays ?? null,
+      dimensions: registeredDimensions(p),
+    }).filter(([, v]) => v !== null),
+  );
+
+/**
+ * Karşılanamayan kalem için kayıtlı ürünlerden benzerleri (yalnızca kayıtlı veriyle; teklif değil, seçenek).
+ *  - ürün kayıtlı değilse: kalem metnine en çok benzeyen ürünler
+ *  - stok + kapasite yetmiyorsa: aynı ada / kategoriye benzeyen ve istenen miktarı karşılayabilen diğer ürünler
+ */
+function alternativesFor(row, product, products, similarIds = []) {
+  // AI'ın önerdiği benzer ürünler (farklı dilde yazılan talepler için) önce, sistemin kelime eşleşmesi sonra; kimlikler firma ürünleriyle sınırlı
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const suggested = similarIds.map((id) => byId.get(id)).filter(Boolean);
+  const ranked = product
+    ? rankProducts(products, `${product.name} ${product.category || ''}`).filter((r) => r.score > 0).map((r) => r.p)
+    : rankProducts(products, row.requestedText).filter((r) => r.score >= 3).map((r) => r.p);
+  const fits = (p) => p.id !== product?.id && (!product || (availableOf(p) != null && availableOf(p) >= row.quantity));
+  return [...new Set([...suggested, ...ranked])].filter(fits).slice(0, MAX_ALTERNATIVES).map(altOut);
+}
+
+/**
  * @param {{ request: any, context: any, email: { textBody: string, subject: string, receivedAt?: Date|null, createdAt?: Date }, now?: Date }} input
  */
 export function evaluateRequest({ request, context, email, now = new Date() }) {
@@ -84,6 +171,8 @@ export function evaluateRequest({ request, context, email, now = new Date() }) {
     if (!p) {
       row.checks.product = { ok: false, note: 'Firmanın kayıtlı ürünlerinde yok' };
       blocking.push(`"${it.requestedText}" kayıtlı bir ürün değil`);
+      const alts = alternativesFor(row, null, context.products, it.similarProductIds);
+      if (alts.length) row.alternatives = alts;
       items.push(row);
       continue;
     }
@@ -172,6 +261,10 @@ export function evaluateRequest({ request, context, email, now = new Date() }) {
         row.checks.packaging = { ok: it.packagingMatchesRegistered === false ? false : null, registered: regPack, note: `İstenen paketleme (${it.packaging}) kayıtlı paketlemeyle doğrulanamadı` };
         companyReview.push(`${p.name}: ${row.checks.packaging.note}`);
       }
+    }
+    if (row.checks.availability?.ok === false) {
+      const alts = alternativesFor(row, p, context.products, it.similarProductIds);
+      if (alts.length) row.alternatives = alts;
     }
     items.push(row);
   }

@@ -18,6 +18,13 @@ export function normalizeCurrency(v) {
   return s.toUpperCase();
 }
 
+/** Başlıktaki para birimi: "Birim Fiyat (USD)", "Fiyat TL", "Price €" → ISO kodu; yoksa null. */
+export function headerCurrency(header) {
+  const s = String(header ?? '');
+  for (const [re, code] of CURRENCY_SYMBOLS) if (re.test(s)) return code;
+  return null;
+}
+
 /**
  * Dosyadaki metin sayıların yazım biçimi: "3,85" / "1.234,50" görülürse Türkçe (virgül ondalık, nokta binlik).
  * @param {string[]} samples
@@ -79,12 +86,15 @@ const NUMERIC = { unitPrice: 'Birim fiyat', minOrderQty: 'Minimum sipariş', sto
 
 /**
  * Tek satırı eşlemeye göre okur. Yalnızca DOLU hücreler döner (boş hücre = "değiştirme").
+ * Fiyatlı satırda para birimi sırası: para birimi sütunu → fiyat hücresindeki işaret → fiyat başlığı → kullanıcının seçtiği varsayılan.
+ * @param {string|null} [defaultCurrency]  dosyada para birimi yoksa önizlemede seçilen kod
  * @returns {{ values: Record<string, any>, errors: string[] }}
  */
-export function readRow(cells, headers, mapping, locale) {
+export function readRow(cells, headers, mapping, locale, defaultCurrency = null) {
   const values = {};
   const errors = [];
   let priceCurrency = null;
+  let priceHeaderCurrency = null;
   headers.forEach((h, i) => {
     const field = mapping[h];
     if (!field) return;
@@ -95,7 +105,10 @@ export function readRow(cells, headers, mapping, locale) {
       if (n.error) errors.push(`${NUMERIC[field]}: "${textCell(v).slice(0, 40)}" sayı değil`);
       else if (n.value !== null) {
         values[field] = n.value;
-        if (field === 'unitPrice' && n.currency) priceCurrency = n.currency;
+        if (field === 'unitPrice') {
+          priceCurrency = n.currency;
+          priceHeaderCurrency = headerCurrency(h);
+        }
       }
       return;
     }
@@ -111,7 +124,11 @@ export function readRow(cells, headers, mapping, locale) {
     }
     values[field] = typeof v === 'number' && field === 'sku' ? String(v) : textCell(v);
   });
-  if (priceCurrency && !values.currency) values.currency = priceCurrency;
+  // Yalnızca fiyatı olan satırda: fiyatsız satırda mevcut ürünün para birimi değiştirilmez
+  if (values.unitPrice !== undefined && !values.currency) {
+    const c = priceCurrency || priceHeaderCurrency || defaultCurrency;
+    if (c) values.currency = c;
+  }
   return { values, errors };
 }
 

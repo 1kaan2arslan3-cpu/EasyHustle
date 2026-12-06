@@ -1,5 +1,5 @@
-import { analyzeRequestDemo, draftEmailTemplate } from './demo-analyzer.js';
-import { calculateQuote, createQuoteLines, formatMoney, formatNumber, normalizeIncoterm } from './quote.js';
+import { analyzeRequestDemo, demoCatalogProducts, draftEmailTemplate } from './demo-analyzer.js';
+import { calculateQuote, createQuoteLines, formatMoney, formatNumber } from './quote.js';
 import { createCompanyPanel, settingsFromCompany } from './company.js';
 import { createMailPanel } from './mail.js';
 import { createExcelPanel } from './excel.js';
@@ -15,10 +15,12 @@ const DEFAULT_SETTINGS = {
   defaultPaymentTerms: '%30 peşin, bakiye yükleme öncesi',
 };
 
+const INCOTERMS = ['EXW', 'FCA', 'FAS', 'FOB', 'CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP'];
+
 const state = {
   mode: 'static', // 'ai' | 'demo' | 'static' (sunucusuz, ör. GitHub Pages)
   model: null,
-  catalog: null,
+  demoProducts: [], // YALNIZCA sunucusuz statik demo: örnek katalog (uygulama firmanın ürünlerini analiz yanıtından alır)
   samples: [],
   activeId: null,
   request: null,
@@ -64,7 +66,14 @@ function storageRemove(key) {
     /* depolama kapalı olabilir */
   }
 }
-const getSettings = () => ({ ...DEFAULT_SETTINGS, ...(state.auth ? state.serverSettings || {} : storageGet('ita.settings', {})) });
+const EMPTY_SETTINGS = { companyName: '', contactName: '', email: '', phone: '', validityDays: 30, defaultPaymentTerms: '' };
+// Hesapta yalnızca firmanın kendi bilgileri kullanılır: boş alan boş kalır (demo varsayılanı gerçek teklife / imzaya girmez).
+// DEFAULT_SETTINGS (örnek firma) yalnızca sunucusuz statik demo içindir.
+const getSettings = () => {
+  if (!state.auth) return { ...DEFAULT_SETTINGS, ...storageGet('ita.settings', {}) };
+  const s = state.serverSettings || {};
+  return Object.fromEntries(Object.entries(EMPTY_SETTINGS).map(([k, v]) => [k, s[k] ?? v]));
+};
 const getSaved = () => (state.auth ? state.saved : storageGet('ita.savedQuotes', []));
 
 /** API hatası: sunucunun standart gövdesi { error, code, fields } + HTTP durumu ve Retry-After. */
@@ -115,10 +124,17 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-function toast(msg, ms = 2600) {
+// Bildirim türü verilmezse metinden çıkarılır: "…kaydedilemedi" hata, "…kaydedildi" başarı, gerisi bilgi.
+const TOAST_ERROR = /(yüklenemedi|kaydedilemedi|silinemedi|kaldırılamadı|açılamadı|okunamadı|işleyemedi|gönderilemedi|bağlanamadı)/i;
+const TOAST_SUCCESS = /(kaydedildi|gönderildi|güncellendi|eklendi|silindi|uygulandı|geri alındı|oluşturuldu|doğrulandı|aktarıldı|kopyalandı|işaretlendi|kaldırıldı|hoş geldiniz|giriş yapıldı)/i;
+
+/** @param {'success'|'error'|'info'} [kind] */
+function toast(msg, ms = 2600, kind) {
+  kind ??= TOAST_ERROR.test(msg) ? 'error' : TOAST_SUCCESS.test(msg) ? 'success' : 'info';
+  if (kind === 'error') ms = Math.max(ms, 5000); // hatayı okumaya zaman kalsın
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.setAttribute('role', 'status');
+  el.className = `toast ${kind}`;
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   el.textContent = msg;
   // Açık bir modal pencere varsa bildirimi onun içine koy (modal üst katmanda olduğu için body'dekiler arkada kalır)
   const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
@@ -131,9 +147,11 @@ function setBusy(btn, busy, label) {
   if (busy) {
     btn.dataset.idleLabel ??= btn.textContent;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true'); // CSS dönen göstergeyi buna bağlar
     btn.textContent = label || btn.dataset.loading || btn.textContent;
   } else {
     btn.disabled = false;
+    btn.removeAttribute('aria-busy');
     if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
   }
 }
@@ -151,13 +169,6 @@ function formatDate(iso) {
 // ---- Başlangıç ---------------------------------------------------------------
 
 async function init() {
-  const [catalog, samples] = await Promise.all([
-    fetch('data/catalog.json').then((r) => r.json()),
-    fetch('data/sample-requests.json').then((r) => r.json()),
-  ]);
-  state.catalog = catalog;
-  state.samples = samples;
-
   try {
     const res = await fetch('api/status');
     if (!res.ok) throw new Error();
@@ -171,6 +182,15 @@ async function init() {
   } catch {
     state.mode = 'static';
   }
+  // Örnek katalog ve örnek talepler yalnızca sunucusuz statik demoda yüklenir; uygulama firmanın kayıtlı ürünleriyle çalışır
+  if (state.mode === 'static') {
+    const [catalog, samples] = await Promise.all([
+      fetch('data/catalog.json').then((r) => r.json()),
+      fetch('data/sample-requests.json').then((r) => r.json()),
+    ]);
+    state.demoProducts = demoCatalogProducts(catalog);
+    state.samples = samples;
+  }
   renderModeBadge();
   if (state.auth) {
     try {
@@ -180,17 +200,15 @@ async function init() {
     }
   }
 
-  $('incotermSelect').innerHTML = Object.entries(catalog.incotermAdjustments)
-    .map(([code, pct]) => `<option value="${code}">${code} (${pct > 0 ? '+' : ''}${pct}%)</option>`)
-    .join('');
   $('pricingNote').textContent =
-    `Liste fiyatları ${catalog.basePriceTerm} ${catalog.basePort} bazındadır. Incoterm farkı yaklaşık navlun/sigorta/masraf payıdır. ` +
-    `Kademe indirimleri: ${catalog.quantityDiscounts.map((d) => `${formatNumber(d.minQuantity)}+ → %${d.percent}`).join(', ')}.`;
+    state.mode === 'static'
+      ? 'Statik demo: örnek katalog fiyatları. Uygulamada firmanızın kayıtlı ürün fiyatları kullanılır.'
+      : 'Fiyatlar firmanızın kayıtlı birim fiyatlarıdır (Firma bilgileri → Ürünler). Teslim şekli fiyatı değiştirmez; ek indirim yalnızca sizin girdiğiniz orandır.';
 
   renderInbox();
   renderSaved();
   bindEvents();
-  if (samples[0] && !state.auth) selectSample(samples[0].id);
+  if (state.samples[0] && !state.auth) selectSample(state.samples[0].id);
 
   if (state.auth) {
     renderUser();
@@ -242,7 +260,7 @@ function renderSaved() {
           </button></li>`,
         )
         .join('')
-    : '<li class="empty">Henüz kayıtlı teklif yok.</li>';
+    : '<li class="empty"><strong>Henüz kayıtlı teklif yok</strong><span>Bir talebi analiz edip teklifi kaydettiğinizde burada görünür.</span></li>';
 }
 
 function resetDownstream() {
@@ -305,20 +323,21 @@ async function analyze() {
   }
   const btn = $('analyzeBtn');
   btn.disabled = true;
-  $('analyzeStatus').textContent = state.mode === 'ai' ? 'Claude talebi analiz ediyor…' : 'Analiz ediliyor…';
+  $('analyzeStatus').textContent = state.mode === 'ai' ? 'AI talebi analiz ediyor…' : 'Analiz ediliyor…';
   try {
     let analysis;
     if (state.mode === 'static') {
-      analysis = analyzeRequestDemo(request, state.catalog);
+      analysis = { ...analyzeRequestDemo(request, { products: state.demoProducts }), products: state.demoProducts };
     } else {
+      // Sunucu: firmanın kayıtlı ürünleri + e-posta otomasyonuyla ortak envanter değerlendirmesi
       analysis = await api('analyze', { method: 'POST', body: request });
     }
     state.request = request;
     state.analysis = analysis;
     state.email = null;
     state.quoteInput = {
-      lines: createQuoteLines(analysis, state.catalog),
-      incoterm: normalizeIncoterm(state.catalog, analysis.incoterm),
+      lines: createQuoteLines(analysis, analysis.products),
+      incoterm: String(analysis.incoterm || '').toUpperCase(),
       extraDiscountPercent: 0,
     };
     $('analyzeStatus').textContent = '';
@@ -337,7 +356,8 @@ function renderAnalysis() {
   const a = state.analysis;
   const c = a.customer || {};
   $('analysisCard').classList.remove('hidden');
-  $('analysisSource').textContent = a.source === 'ai' ? 'AI analizi' : 'Kural tabanlı analiz';
+  const decision = { fulfillable: 'Karşılanabilir', partial: 'Kısmen / kontrol gerekli', not_fulfillable: 'Karşılanamaz' }[a.decision];
+  $('analysisSource').textContent = (a.source === 'ai' ? 'AI analizi' : 'Kural tabanlı analiz') + (decision ? ` · Envanter: ${decision}` : '');
   $('analysisSummary').textContent = a.summary;
   $('analysisWarning').classList.toggle('hidden', !a.warning);
   $('analysisWarning').textContent = a.warning || '';
@@ -358,10 +378,10 @@ function renderAnalysis() {
   $('itemsBody').innerHTML = a.items.length
     ? a.items
         .map((it) => {
-          const p = it.productCode && state.catalog.products.find((x) => x.code === it.productCode);
+          const p = it.productCode && (a.products || []).find((x) => x.id === it.productCode);
           return `<tr>
             <td>${esc(it.requestedText)}</td>
-            <td>${p ? `${esc(p.name)} <span class="code">${esc(p.code)}</span>` : '<span class="unmatched">Eşleşme yok</span>'}</td>
+            <td>${p ? `${esc(p.name)}${p.sku ? ` <span class="code">${esc(p.sku)}</span>` : ''}` : '<span class="unmatched">Eşleşme yok</span>'}</td>
             <td class="num">${it.quantity ? `${formatNumber(it.quantity)} ${esc(it.unit)}` : '<span class="unmatched">—</span>'}</td>
             <td>${esc(it.note || '')}</td>
           </tr>`;
@@ -378,39 +398,55 @@ function renderAnalysis() {
 
 function renderQuote() {
   const input = state.quoteInput;
-  state.quote = calculateQuote(input, state.catalog);
+  const products = state.analysis?.products || [];
+  state.quote = calculateQuote(input, products);
   const q = state.quote;
   $('quoteCard').classList.remove('hidden');
-  $('incotermSelect').value = q.incoterm;
   $('extraDiscount').value = input.extraDiscountPercent;
 
+  // Teslim şekli: firmanın kabul ettikleri (kayıtlı değilse tüm Incoterms 2020); fiyatı değiştirmez
+  const terms = state.analysis?.incoterms?.length ? state.analysis.incoterms : INCOTERMS;
+  const termOptions = [...new Set([...terms, ...(q.incoterm ? [q.incoterm] : [])])];
+  $('incotermSelect').innerHTML = `<option value="">— belirtilmedi —</option>${termOptions.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}`;
+  $('incotermSelect').value = q.incoterm;
+
   const productOptions = (selected) =>
-    state.catalog.products
-      .map((p) => `<option value="${p.code}" ${p.code === selected ? 'selected' : ''}>${esc(p.name)}</option>`)
-      .join('');
+    products.map((p) => `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}${p.sku ? ` (${esc(p.sku)})` : ''}</option>`).join('');
+  const meta = (l) =>
+    [
+      l.sku,
+      l.moq != null ? `MOQ ${formatNumber(l.moq)}` : null,
+      l.leadTimeDays != null ? `${l.leadTimeDays} gün` : 'termin kayıtlı değil',
+      l.stockQuantity != null ? `stok ${formatNumber(l.stockQuantity)}` : null,
+      l.quantityAssumed ? 'miktar varsayıldı (MOQ)' : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
   $('quoteBody').innerHTML = q.lines.length
     ? q.lines
         .map(
           (l, i) => `<tr>
           <td><select data-line="${i}" data-field="code" aria-label="Ürün">${productOptions(l.code)}</select>
-            <div class="code">${esc(l.code)} · MOQ ${formatNumber(l.moq)} · ${l.leadTimeDays} gün${l.quantityAssumed ? ' · miktar varsayıldı (MOQ)' : ''}</div></td>
-          <td class="num"><input type="number" min="0" step="1" value="${l.quantity}" data-line="${i}" data-field="quantity" aria-label="Miktar"> <span class="code">${esc(l.unit)}</span></td>
-          <td class="num">${formatMoney(l.listPrice, q.currency)}</td>
-          <td class="num">${l.discountPct ? '%' + l.discountPct : '—'}</td>
+            <div class="code">${esc(meta(l))}</div></td>
+          <td class="num"><input type="number" min="0" step="any" value="${l.quantity}" data-line="${i}" data-field="quantity" aria-label="Miktar"> <span class="code">${esc(l.unit)}</span></td>
+          <td class="num">${l.listPrice != null ? formatMoney(l.listPrice, l.currency) : '<span class="unmatched">kayıtlı değil</span>'}</td>
           <td class="num"><input type="number" min="0" step="0.01" value="${l.unitPrice.toFixed(2)}" data-line="${i}" data-field="price"
-              class="${l.priceOverridden ? 'override' : ''}" title="${l.priceOverridden ? 'Elle girildi. Hesaplanan: ' + l.computedUnitPrice.toFixed(2) : 'Hesaplanan fiyat — değiştirebilirsiniz'}" aria-label="Birim fiyat"></td>
-          <td class="num">${formatMoney(l.total, q.currency)}</td>
+              class="${l.priceOverridden ? 'override' : ''}" title="${l.priceOverridden ? `Elle girildi. Kayıtlı: ${l.listPrice != null ? l.listPrice.toFixed(2) : '—'}` : 'Kayıtlı fiyat — değiştirebilirsiniz'}" aria-label="Birim fiyat"></td>
+          <td class="num">${formatMoney(l.total, l.currency || q.currency)}</td>
           <td><button class="icon-btn" data-remove="${i}" type="button" title="Kalemi sil" aria-label="Kalemi sil">×</button></td>
         </tr>`,
         )
         .join('')
-    : '<tr><td colspan="7" class="muted">Katalogla eşleşen kalem yok. "+ Kalem ekle" ile ekleyebilirsiniz.</td></tr>';
+    : `<tr><td colspan="6" class="muted">${products.length ? 'Kayıtlı ürünlerinizle eşleşen kalem yok. "+ Kalem ekle" ile ekleyebilirsiniz.' : 'Firmanızda kayıtlı aktif ürün yok. Firma bilgileri → Ürünler bölümünden ekleyin.'}</td></tr>`;
 
-  $('quoteFoot').innerHTML = `
-    ${q.extraDiscountPercent ? `<tr><td colspan="5" class="num">Ara toplam</td><td class="num">${formatMoney(q.subtotal, q.currency)}</td><td></td></tr>
-    <tr><td colspan="5" class="num">Ek indirim (%${q.extraDiscountPercent})</td><td class="num">-${formatMoney(q.extraDiscountAmount, q.currency)}</td><td></td></tr>` : ''}
-    <tr class="grand"><td colspan="5" class="num">Genel toplam (${q.incoterm})</td><td class="num">${formatMoney(q.total, q.currency)}</td><td></td></tr>`;
+  const termLabel = q.incoterm ? ` (${q.incoterm})` : '';
+  $('quoteFoot').innerHTML = q.mixedCurrency
+    ? '<tr class="grand"><td colspan="4" class="num">Genel toplam</td><td class="num">Farklı para birimleri</td><td></td></tr>'
+    : `
+    ${q.extraDiscountPercent ? `<tr><td colspan="4" class="num">Ara toplam</td><td class="num">${formatMoney(q.subtotal, q.currency)}</td><td></td></tr>
+    <tr><td colspan="4" class="num">Ek indirim (%${q.extraDiscountPercent})</td><td class="num">-${formatMoney(q.extraDiscountAmount, q.currency)}</td><td></td></tr>` : ''}
+    <tr class="grand"><td colspan="4" class="num">Genel toplam${termLabel}</td><td class="num">${formatMoney(q.total, q.currency)}</td><td></td></tr>`;
 
   $('quoteWarnings').innerHTML = q.warnings.map((w) => `<li>${esc(w)}</li>`).join('');
 }
@@ -428,8 +464,8 @@ function onQuoteChange(e) {
       line.quantity = Number(t.value) || 0;
       line.quantityAssumed = false;
     } else if (t.dataset.field === 'price') {
-      const computed = state.quote.lines[Number(t.dataset.line)].computedUnitPrice;
-      line.priceOverride = t.value === '' || Number(t.value) === computed ? null : Number(t.value);
+      const listed = state.quote.lines[Number(t.dataset.line)].listPrice;
+      line.priceOverride = t.value === '' || Number(t.value) === listed ? null : Number(t.value);
     }
   } else return;
   renderQuote();
@@ -442,10 +478,15 @@ async function draftEmail() {
     $('draftStatus').textContent = 'Önce teklif kalemi ekleyin.';
     return;
   }
-  const payload = { request: state.request, analysis: state.analysis, quote: state.quote, settings: getSettings() };
+  if (state.quote.mixedCurrency) {
+    $('draftStatus').textContent = 'Teklif tek para biriminde olmalı; farklı para birimindeki kalemleri ayrı teklife alın.';
+    return;
+  }
+  // Ürün listesi yalnızca teklif ekranı içindir; taslak isteğine gönderilmez
+  const payload = { request: state.request, analysis: { ...state.analysis, products: undefined }, quote: state.quote, settings: getSettings() };
   const btn = $('draftBtn');
   btn.disabled = true;
-  $('draftStatus').textContent = state.mode === 'ai' ? 'Claude e-posta taslağını yazıyor…' : 'Taslak hazırlanıyor…';
+  $('draftStatus').textContent = state.mode === 'ai' ? 'AI e-posta taslağını yazıyor…' : 'Taslak hazırlanıyor…';
   try {
     if (state.mode === 'static') {
       state.email = draftEmailTemplate(payload);
@@ -520,7 +561,7 @@ async function sendEmail() {
       toast('E-posta gönderildi');
       if (quoteId) await refreshSaved();
     } else {
-      toast('Geliştirme modu: e-posta gönderilmedi, sunucu konsoluna yazıldı');
+      toast('E-posta servisi tanımlı olmadığı için e-posta gönderilmedi (geliştirme ortamında sunucu konsoluna yazılır)');
     }
   } catch (err) {
     $('emailStatus').textContent = `Hata: ${err.message}`;
@@ -661,7 +702,7 @@ function renderUser() {
   $('sendBtn').classList.toggle('hidden', !u);
   $('sendBtn').title = state.mailDelivery
     ? 'E-postayı sunucu üzerinden gönder'
-    : 'Geliştirme modu: e-posta servisi tanımlı değil, e-posta sunucu konsoluna yazılır';
+    : 'E-posta servisi tanımlı değil: e-posta gönderilmez (geliştirme ortamında sunucu konsoluna yazılır)';
 }
 
 async function refreshSaved() {
@@ -677,7 +718,7 @@ async function loadUserData() {
     const localSettings = storageGet('ita.settings', null);
     if (localSettings && !state.serverSettings) {
       try {
-        state.serverSettings = (await api('settings', { method: 'PUT', body: { ...DEFAULT_SETTINGS, ...localSettings } })).settings;
+        state.serverSettings = (await api('settings', { method: 'PUT', body: { ...EMPTY_SETTINGS, ...localSettings } })).settings;
       } catch {
         /* geçersiz eski ayarlar — varsayılanlarla devam */
       }
@@ -700,7 +741,7 @@ async function loadUserData() {
   } catch (err) {
     toast(`E-posta kutusu yüklenemedi: ${err.message}`);
   }
-  excelPanel.handleOAuthReturn().catch((err) => toast(err.message));
+  excelPanel.handleOAuthReturn().catch((err) => toast(err.message, undefined, 'error'));
 }
 
 /** Oturum açıldı (giriş, kayıt veya şifre sıfırlama sonrası). Pencereyi çağıran taraf kapatır. */
@@ -833,7 +874,8 @@ function showVerifyNotice(user, ve) {
   if (ve?.sent) {
     html = `Hesabınız oluşturuldu. ${email} adresine bir doğrulama bağlantısı gönderdik; hesabınızı etkinleştirmek için e-postadaki butona tıklayın.${ttl}`;
   } else if (ve?.delivery === 'console') {
-    html = `Hesabınız oluşturuldu. <strong>Geliştirme modu:</strong> e-posta servisi tanımlı olmadığı için e-posta gönderilmedi; ${email} için doğrulama bağlantısı sunucu konsoluna yazıldı.`;
+    // Canlıda sağlayıcı yoksa bağlantı konsola da yazılmaz (redact) → "konsola yazıldı" denmez
+    html = `Hesabınız oluşturuldu, ancak e-posta servisi tanımlı olmadığı için ${email} adresine doğrulama e-postası <strong>gönderilmedi</strong>. (Geliştirme ortamında bağlantı sunucu konsoluna yazılır.)`;
   } else {
     html = `Hesabınız oluşturuldu, ancak doğrulama e-postası şu anda <strong>gönderilemedi</strong>. Birazdan aşağıdaki bağlantıyla yeniden deneyin.`;
   }
@@ -879,7 +921,7 @@ async function onAuthSubmit(e) {
         state.mailDelivery
           ? // Gönderim sonucu bilerek bildirilmez (hesabın varlığı belli olmasın); bu yüzden "gönderildi" denmez
             'İsteğiniz alındı. Bu adresle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı e-postayla gönderilecek. Birkaç dakika içinde gelmezse spam klasörünü kontrol edin veya tekrar deneyin.'
-          : 'Geliştirme modu: e-posta gönderilmez. Bu adresle kayıtlı bir hesap varsa sıfırlama bağlantısı sunucu konsoluna yazıldı.',
+          : 'E-posta servisi tanımlı olmadığı için şifre sıfırlama e-postası gönderilmez. (Geliştirme ortamında, bu adresle kayıtlı bir hesap varsa bağlantı sunucu konsoluna yazılır.)',
       );
     } else if (view === 'reset') {
       const { user } = await api('auth/reset-password', { method: 'POST', body: { token: state.resetToken, password: data.password } });
@@ -981,7 +1023,7 @@ async function resendVerification(e) {
     feedback(
       r.sent
         ? `Yeni doğrulama bağlantısı ${state.user.email} adresine gönderildi. Önceki bağlantı artık geçersiz.`
-        : 'Geliştirme modu: e-posta gönderilmedi; yeni doğrulama bağlantısı sunucu konsoluna yazıldı.',
+        : 'E-posta servisi tanımlı olmadığı için doğrulama e-postası gönderilmedi. (Geliştirme ortamında bağlantı sunucu konsoluna yazılır.)',
       true,
     );
     startResendCooldown(state.resendCooldownSeconds);
@@ -1022,8 +1064,9 @@ function bindEvents() {
     renderQuote();
   });
   $('addLineBtn').addEventListener('click', () => {
-    const p = state.catalog.products[0];
-    state.quoteInput.lines.push({ code: p.code, quantity: p.moq, quantityAssumed: false, priceOverride: null });
+    const p = (state.analysis?.products || [])[0];
+    if (!p) return toast('Firmanızda kayıtlı aktif ürün yok. Firma bilgileri → Ürünler bölümünden ekleyin.');
+    state.quoteInput.lines.push({ code: p.id, quantity: p.minOrderQty > 0 ? p.minOrderQty : 1, quantityAssumed: false, priceOverride: null });
     renderQuote();
   });
   $('draftBtn').addEventListener('click', draftEmail);
@@ -1034,7 +1077,7 @@ function bindEvents() {
   $('sendBtn').addEventListener('click', sendEmail);
 
   $('settingsBtn').addEventListener('click', openSettings);
-  $('excelBtn').addEventListener('click', () => excelPanel.open().catch((err) => toast(err.message)));
+  $('excelBtn').addEventListener('click', () => excelPanel.open().catch((err) => toast(err.message, undefined, 'error')));
   $('settingsDialog').addEventListener('close', onSettingsClose);
 
   // Hesap
