@@ -440,7 +440,7 @@ function renderQuote() {
         .join('')
     : `<tr><td colspan="6" class="muted">${products.length ? 'Kayıtlı ürünlerinizle eşleşen kalem yok. "+ Kalem ekle" ile ekleyebilirsiniz.' : 'Firmanızda kayıtlı aktif ürün yok. Firma bilgileri → Ürünler bölümünden ekleyin.'}</td></tr>`;
 
-  const termLabel = q.incoterm ? ` (${q.incoterm})` : '';
+  const termLabel = q.incoterm ? ` (${esc(q.incoterm)})` : ''; // müşteri e-postasından (AI) gelebilir
   $('quoteFoot').innerHTML = q.mixedCurrency
     ? '<tr class="grand"><td colspan="4" class="num">Genel toplam</td><td class="num">Farklı para birimleri</td><td></td></tr>'
     : `
