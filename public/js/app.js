@@ -3,6 +3,7 @@ import { calculateQuote, createQuoteLines, formatMoney, formatNumber } from './q
 import { createCompanyPanel, settingsFromCompany } from './company.js';
 import { createMailPanel } from './mail.js';
 import { createExcelPanel } from './excel.js';
+import { esc, setBusy } from './ui.js';
 
 // ---- Durum -----------------------------------------------------------------
 
@@ -42,7 +43,6 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function storageGet(key, fallback) {
   try {
@@ -140,20 +140,6 @@ function toast(msg, ms = 2600, kind) {
   const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
   host.appendChild(el);
   setTimeout(() => el.remove(), ms);
-}
-
-/** Butonu yükleniyor durumuna alır; geri döndürmek için dönen fonksiyonu çağırın. */
-function setBusy(btn, busy, label) {
-  if (busy) {
-    btn.dataset.idleLabel ??= btn.textContent;
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true'); // CSS dönen göstergeyi buna bağlar
-    btn.textContent = label || btn.dataset.loading || btn.textContent;
-  } else {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
-    if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
-  }
 }
 
 const waitText = (s) => (s >= 90 ? `${Math.ceil(s / 60)} dakika` : `${s} saniye`);

@@ -1,16 +1,7 @@
 // AI yanıtının gönderilmeden önce sunucu tarafında doğrulanması.
 // AI'nın kendi beyanına (needsHuman vb.) güvenmekle yetinmez: yanıt metnini firmanın kayıtlı verisiyle karşılaştırır.
 // Bulgu varsa yanıt otomatik gönderilmez, yetkili onayına düşer.
-
-const fold = (s) =>
-  String(s || '')
-    .toLocaleLowerCase('tr')
-    .replace(/ı/g, 'i')
-    .replace(/ğ/g, 'g')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ö/g, 'o')
-    .replace(/ç/g, 'c');
+import { fold } from './evaluate.js';
 
 const CURRENCY = '(?:USD|EUR|TRY|TL|GBP|CHF|CNY|JPY|RUB|AED|SAR|US\\$|dolar|dollars?|euros?|avro|lira)';
 const NUM = '(\\d{1,3}(?:[.,\\s]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)';

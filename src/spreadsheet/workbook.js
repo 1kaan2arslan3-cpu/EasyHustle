@@ -6,6 +6,7 @@
 // - Metin hücreleri formül enjeksiyonuna karşı korunur (safety.js).
 import ExcelJS from 'exceljs';
 import { csvField, safeCell } from './safety.js';
+import { round2 } from '../money.js';
 
 const MONEY_DECIMALS = { JPY: 0, KRW: 0 };
 const moneyFmt = (cur) => {
@@ -23,7 +24,6 @@ const colLetter = (n) => {
   for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
   return s;
 };
-const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 /** ExcelJS sıfır olan formül sonucunu dosyaya yazmıyor; sonuç 0 ise düz 0 yazılır (görüntüleyicilerde boş görünmesin). */
 const formulaCell = (formula, result) => (result === 0 ? 0 : { formula, result });

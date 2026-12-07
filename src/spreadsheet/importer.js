@@ -84,7 +84,7 @@ export function buildPlan(table, mapping, existingRows, defaultCurrency = null) 
   for (const p of existingRows) {
     if (p.skuKey) bySku.set(p.skuKey, p);
     const k = nameKey(p.name);
-    byName.set(k, [...(byName.get(k) || []), p]);
+    (byName.get(k) ?? byName.set(k, []).get(k)).push(p);
   }
   const seenSku = new Map();
   const seenName = new Map();

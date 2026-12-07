@@ -1,8 +1,8 @@
 // Excel ve raporlar paneli: içe aktarma (önizle → uygula → geri al), raporlar ve AI rapor asistanı, siparişler, OneDrive.
 // Sunucu her şeyi doğrular ve hesaplar; bu dosya yalnızca gösterir ve kullanıcının onayını alır.
 import { askConfirm } from './confirm-dialog.js';
+import { esc, setBusy } from './ui.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const $ = (id) => document.getElementById(id);
 const fmtNum = (n, d = 2) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('tr-TR', { maximumFractionDigits: d }));
 const fmtMoney = (n, cur) => (n === null || n === undefined ? '—' : `${Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur || ''}`.trim());
@@ -45,19 +45,6 @@ const PARAM_FIELDS = {
   businessSummary: [{ key: 'year', label: 'Yıl', type: 'number' }],
 };
 
-function setBusy(btn, busy) {
-  if (!btn) return;
-  if (busy) {
-    btn.dataset.idleLabel ??= btn.textContent;
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    btn.textContent = btn.dataset.loading || btn.textContent;
-  } else {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
-    if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
-  }
-}
 const show = (el, on) => el.classList.toggle('hidden', !on);
 const showError = (el, msg) => {
   el.textContent = msg || '';

@@ -3,7 +3,7 @@
 // Yetkili kullanıcı satır fiyatını elle değiştirebilir ve ek indirim girebilir — bunlar yalnızca kullanıcının kararıdır;
 // teslim şekli (Incoterm) fiyatı otomatik değiştirmez, kademe indirimi uygulanmaz.
 
-const round2 = (n) => Math.round(n * 100) / 100;
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100; // sunucu ile aynı kural (src/money.js)
 
 /** @param {{ id: string }[]} products */
 export function findProduct(products, id) {

@@ -188,6 +188,9 @@ export function buildRawMessage({ from, to, subject, text, html, messageId, inRe
  * Gmail posta kutusunu eşitler.
  * @returns {Promise<{ fetched: number, created: number, duplicates: number, ignored: number }>}
  */
+/** Aynı anda Gmail'den indirilen e-posta sayısı (Gmail kullanıcı başına kota: saniyede ~50 messages.get) */
+const GMAIL_FETCH_CONCURRENCY = 5;
+
 export async function syncGmailMailbox({ db, cipher, gmail }, mailbox) {
   const stats = { fetched: 0, created: 0, duplicates: 0, ignored: 0 };
   const rt = decryptSecret(cipher, mailbox);
@@ -203,14 +206,17 @@ export async function syncGmailMailbox({ db, cipher, gmail }, mailbox) {
       ids = await gmail.listInbox(rt);
     }
 
+    // Kayıtlı olanlar tek sorguda elenir; yeniler Gmail'den sınırlı paralellikle indirilir (yalnızca ağ, veritabanı yok)
+    const known = new Set(
+      ids.length
+        ? (await db.emailMessage.findMany({ where: { companyId: mailbox.companyId, externalId: { in: ids } }, select: { externalId: true } })).map((m) => m.externalId)
+        : [],
+    );
+    const fresh = [...new Set(ids)].filter((id) => !known.has(id)); // geçmişte aynı e-posta birden çok kez geçebilir
+    stats.duplicates += ids.length - fresh.length;
     const fetched = [];
-    for (const id of ids) {
-      const known = await db.emailMessage.findFirst({ where: { companyId: mailbox.companyId, externalId: id }, select: { id: true } });
-      if (known) {
-        stats.duplicates++;
-        continue;
-      }
-      fetched.push(await gmail.getRaw(rt, id));
+    for (let i = 0; i < fresh.length; i += GMAIL_FETCH_CONCURRENCY) {
+      fetched.push(...(await Promise.all(fresh.slice(i, i + GMAIL_FETCH_CONCURRENCY).map((id) => gmail.getRaw(rt, id)))));
     }
     fetched.sort((a, b) => a.internalDate - b.internalDate);
     for (const m of fetched) {

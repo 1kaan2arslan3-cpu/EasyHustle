@@ -10,11 +10,13 @@
 //   partial          → eksik müşteri bilgisi, bilinmeyen firma verisi veya kısmi kısıt (kesin kabul yok)
 //   not_fulfillable  → ürün yok, stok/kapasite hiç yok veya hiçbir kalem karşılanamıyor
 
+import { round2 } from '../money.js';
+
 export const FREIGHT_INCOTERMS = new Set(['CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP']);
 const DAY = 86_400_000;
-const round2 = (n) => Math.round(n * 100) / 100;
 
-const fold = (s) =>
+/** Türkçe duyarsız karşılaştırma için: küçük harf + aksan/özel harf sadeleştirme */
+export const fold = (s) =>
   String(s || '')
     .toLocaleLowerCase('tr')
     .replace(/ı/g, 'i')

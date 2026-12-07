@@ -3,8 +3,8 @@
 // AI (4. aşama) yalnızca buradaki rapor türlerinden birini ve parametrelerini seçebilir; hesap yapmaz.
 import { z } from 'zod';
 import { PRODUCT_FIELDS } from './mapping.js';
+import { round2 } from '../money.js';
 
-export const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const num = (d) => (d === null || d === undefined ? null : Number(d));
 const label = (key) => PRODUCT_FIELDS.find((f) => f.key === key).label;
 const ym = (d) => d.toISOString().slice(0, 7);
@@ -220,14 +220,22 @@ export const REPORTS = {
       const orders = await db.order.findMany({ where: { companyId, status: { not: 'cancelled' }, orderDate: { gte: start, lt: end } }, include: { lines: true } });
       const months = [];
       for (let d = new Date(start); d < end; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) months.push(ym(d));
+      // Tek geçişte para birimi + ay kovaları (her kova için tüm siparişleri yeniden taramak yerine)
+      const buckets = new Map();
+      for (const o of orders) {
+        const k = `${o.currency}|${ym(o.orderDate)}`;
+        const b = buckets.get(k) ?? buckets.set(k, { count: 0, sum: 0 }).get(k);
+        b.count++;
+        b.sum += o.lines.reduce((t, l) => t + round2(Number(l.quantity) * Number(l.unitPrice)), 0);
+      }
       const currencies = [...new Set(orders.map((o) => o.currency))].sort();
       const rows = [];
       for (const currency of currencies) {
         let prev = null;
         for (const month of months) {
-          const list = orders.filter((o) => o.currency === currency && ym(o.orderDate) === month);
-          const total = round2(list.reduce((s, o) => s + o.lines.reduce((t, l) => t + round2(Number(l.quantity) * Number(l.unitPrice)), 0), 0));
-          rows.push({ month, currency, orders: list.length, total, change: prev === null || prev === 0 ? null : Math.round(((total - prev) / prev) * 10_000) / 10_000 });
+          const b = buckets.get(`${currency}|${month}`);
+          const total = b ? round2(b.sum) : 0;
+          rows.push({ month, currency, orders: b?.count ?? 0, total, change: prev === null || prev === 0 ? null : Math.round(((total - prev) / prev) * 10_000) / 10_000 });
           prev = total;
         }
       }

@@ -1,8 +1,8 @@
 // Firma Bilgileri paneli: temel bilgiler, ürünler, satış koşulları, paketleme/lojistik ve banka hesapları.
 // Her bölüm ayrı kaydedilir; veriler /api/companies/:companyId uçlarından gelir (company_id bazlı yetki sunucuda).
 import { askConfirm } from './confirm-dialog.js';
+import { esc, setBusy } from './ui.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmtNum = (n) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 4 }).format(n);
 function fmtMoney(n, currency) {
   if (!currency) return fmtNum(n);
@@ -136,19 +136,6 @@ function clientCheck(form) {
   return Object.keys(fields).length ? fields : null;
 }
 
-function setBusy(btn, busy) {
-  if (!btn) return;
-  if (busy) {
-    btn.dataset.idleLabel ??= btn.textContent;
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    btn.textContent = btn.dataset.loading || btn.textContent;
-  } else {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
-    if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
-  }
-}
 
 const readAsDataUrl = (file) =>
   new Promise((resolve, reject) => {

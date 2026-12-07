@@ -5,12 +5,12 @@
 import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
 import { FREIGHT_INCOTERMS } from './evaluate.js';
+import { round2 } from '../money.js';
 
 const require = createRequire(import.meta.url);
 const FONT = require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
 const FONT_BOLD = require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf');
 
-const round2 = (n) => Math.round(n * 100) / 100;
 const PAYMENT_LABELS = { tt: 'T/T', advance: 'Peşin / Advance', lc: 'L/C', cad: 'CAD / D/P', da: 'D/A', open_account: 'Açık hesap / Open account', card: 'Kredi kartı / Card', other: 'Diğer / Other' };
 
 export class ProformaError extends Error {

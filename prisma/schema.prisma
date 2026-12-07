@@ -406,6 +406,7 @@ model EmailMessage {
   @@index([companyId, status])
   @@index([threadId, createdAt])
   @@index([status, nextAttemptAt])
+  @@index([companyId, externalId])
   @@map("email_messages")
 }
 

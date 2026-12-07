@@ -5,6 +5,7 @@
 //   src/routes/    → API uçları (yalnızca JSON döner)
 //   src/*.js       → yapılandırma, veritabanı, kimlik doğrulama, e-posta, AI servisleri
 import express from 'express';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
@@ -61,6 +62,9 @@ export function createApp({ db, email, config, limits = {}, mailDeps = {}, sprea
       contentSecurityPolicy: { directives: { upgradeInsecureRequests: config.isProduction ? [] : null } },
     }),
   );
+  // gzip / brotli: arayüz dosyaları ~%70, API JSON yanıtları (ürün listesi vb.) benzer oranda küçülür.
+  // Önceden sıkıştırılmış içerik (woff2, PDF, xlsx, görseller) türüne göre atlanır.
+  app.use(compression());
 
   // ---- API ----
   const api = express.Router();
@@ -178,7 +182,14 @@ export function createApp({ db, email, config, limits = {}, mailDeps = {}, sprea
   app.use('/api', api);
 
   // ---- Frontend (statik) ----
-  app.use(express.static(publicDir));
+  // JS/CSS adları sürümsüz → ETag ile yeniden doğrulanır (yayın sonrası eski kod kalmaz). Yazı tipleri değişmez → uzun önbellek.
+  app.use(
+    express.static(publicDir, {
+      setHeaders(res, file) {
+        if (file.endsWith('.woff2')) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      },
+    }),
+  );
 
   app.use(errorHandler(config));
   return app;
